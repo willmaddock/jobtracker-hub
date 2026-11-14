@@ -1,6 +1,11 @@
 """Real cookie sessions and enforced CSRF, isolated by Django's test database."""
+from datetime import timedelta
+
+from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.sessions.models import Session
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework.exceptions import PermissionDenied
 from core.api_errors import api_exception_handler
@@ -95,3 +100,104 @@ class AuthContractTests(TestCase):
     def test_session_responses_not_cached(self):
         for url in ("/api/auth/csrf", "/api/auth/me"):
             self.assertIn("no-store", self.client.get(url)["Cache-Control"])
+
+    def test_password_login_rotates_anonymous_session_and_limits_identity_payload(self):
+        session = self.client.session
+        session['pre_auth_fixture'] = True
+        session.save()
+        old_key = session.session_key
+        old_csrf = self.token()
+        response = self.login()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(set(response.json()), {'id', 'username', 'email', 'workspaces'})
+        self.assertEqual(response.json()['id'], self.user.pk)
+        self.assertEqual({w['id'] for w in response.json()['workspaces']}, {self.a.pk, self.b.pk})
+        self.assertNotIn(self.user.password, response.content.decode())
+        self.assertIn('no-store', response['Cache-Control'])
+        session = self.client.session
+        self.assertNotEqual(session.session_key, old_key)
+        self.assertFalse(Session.objects.filter(session_key=old_key).exists())
+        self.assertEqual(session['_auth_user_id'], str(self.user.pk))
+        self.assertIs(session['mfa_verified'], True)
+        self.assertNotIn('mfa_pending', session)
+        self.assertEqual(self.client.post('/api/auth/logout', HTTP_X_CSRFTOKEN=old_csrf).status_code, 403)
+
+    def test_same_user_password_relogin_keeps_key_but_rotates_csrf_in_ordinary_mode(self):
+        # Django login retains the same principal's key; gateway generation rules
+        # are separate and tested in the unchanged gateway suite.
+        self.assertEqual(self.login().status_code, 200)
+        key = self.client.session.session_key
+        old_csrf = self.token()
+        self.assertEqual(self.login().status_code, 200)
+        self.assertEqual(self.client.session.session_key, key)
+        rejected = self.client.post('/api/auth/logout', HTTP_X_CSRFTOKEN=old_csrf)
+        self.assertEqual((rejected.status_code, rejected.json()['code']), (403, 'csrf_failed'))
+        self.assertEqual(self.client.get('/api/auth/me').json()['id'], self.user.pk)
+
+    def test_switching_password_identity_retires_old_session_and_private_state(self):
+        self.assertEqual(self.login().status_code, 200)
+        session = self.client.session
+        session['webauthn_challenge'] = {'kind': 'register', 'c': 'old-fixture'}
+        session.save()
+        old_key = session.session_key
+        response = self.login(username='bob')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['id'], self.other.pk)
+        self.assertEqual([w['id'] for w in response.json()['workspaces']], [self.c.pk])
+        self.assertNotEqual(self.client.session.session_key, old_key)
+        self.assertFalse(Session.objects.filter(session_key=old_key).exists())
+        self.assertNotIn('webauthn_challenge', self.client.session)
+
+    def test_rejected_primary_attempt_does_not_replace_existing_identity(self):
+        self.login()
+        key = self.client.session.session_key
+        response = self.client.post('/api/auth/login', {'username': 'bob', 'password': 'wrong-fixture'},
+                                    format='json', HTTP_X_CSRFTOKEN=self.token())
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), {'code': 'invalid_credentials', 'detail': 'Invalid username or password.'})
+        self.assertEqual(self.client.session.session_key, key)
+        self.assertEqual(self.client.get('/api/auth/me').json()['id'], self.user.pk)
+
+    def test_unknown_and_inactive_password_accounts_have_same_invalid_credentials_response(self):
+        self.other.is_active = False
+        self.other.save(update_fields=['is_active'])
+        expected = {'code': 'invalid_credentials', 'detail': 'Invalid username or password.'}
+        for username, password in (('alice', 'wrong-fixture'), ('missing-fixture', 'pw123456'), ('bob', 'pw123456')):
+            response = self.client.post('/api/auth/login', {'username': username, 'password': password},
+                                        format='json', HTTP_X_CSRFTOKEN=self.token())
+            self.assertEqual((response.status_code, response.json()), (401, expected))
+            self.assertIn('no-store', response['Cache-Control'])
+            self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_anonymous_foreign_origin_and_authenticated_login_require_csrf(self):
+        payload = {'username': 'alice', 'password': 'pw123456'}
+        response = self.client.post('/api/auth/login', payload, format='json',
+                                    HTTP_X_CSRFTOKEN=self.token(), HTTP_ORIGIN='https://foreign.example')
+        self.assertEqual((response.status_code, response.json()['code']), (403, 'csrf_failed'))
+        self.login()
+        response = self.client.post('/api/auth/login', payload, format='json')
+        self.assertEqual((response.status_code, response.json()['code']), (403, 'csrf_failed'))
+        self.assertEqual(self.client.get('/api/auth/me').json()['id'], self.user.pk)
+
+    def test_expired_cookie_does_not_restore_identity_or_product_access(self):
+        self.login()
+        key = self.client.session.session_key
+        Session.objects.filter(session_key=key).update(expire_date=timezone.now()-timedelta(seconds=1))
+        for url in ('/api/auth/me', '/api/workspaces/'):
+            response = self.client.get(url)
+            self.assertEqual((response.status_code, response.json()['code']), (401, 'authentication_required'))
+            self.assertEqual(response['WWW-Authenticate'], 'Session')
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_logout_flushes_session_markers_and_removes_old_session(self):
+        self.login()
+        session = self.client.session
+        session['webauthn_challenge'] = {'kind': 'register', 'c': 'logout-fixture'}
+        session.save()
+        key = session.session_key
+        response = self.client.post('/api/auth/logout', HTTP_X_CSRFTOKEN=self.token())
+        self.assertEqual((response.status_code, response.content), (204, b''))
+        self.assertEqual(str(response.cookies[settings.SESSION_COOKIE_NAME]['max-age']), '0')
+        self.assertFalse(Session.objects.filter(session_key=key).exists())
+        for name in ('_auth_user_id', 'mfa_pending', 'mfa_verified', 'webauthn_challenge'):
+            self.assertNotIn(name, self.client.session)

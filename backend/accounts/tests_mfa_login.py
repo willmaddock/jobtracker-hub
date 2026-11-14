@@ -1,6 +1,8 @@
 """Two-step login, enforcement, admin bypass and throttling over real cookie sessions."""
 import time
+from unittest import mock
 
+from django.contrib.sessions.models import Session
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
@@ -111,6 +113,121 @@ class TwoStepLoginTests(HttpMixin, TestCase):
         for body in ({}, {"code": ""}, {"code": "x" * 33}):
             self.assertEqual(self.post("/api/auth/mfa/verify", body).status_code, 400)
 
+    def test_pending_phase_does_not_admit_enrollment_or_factor_management(self):
+        self.login()
+        pending = dict(self.client.session['mfa_pending'])
+        self.assertEqual(pending['uid'], self.user.pk)
+        self.assertEqual(set(pending), {'uid', 'ts'})
+        self.assertNotIn('_auth_user_id', self.client.session)
+        self.assertNotIn('mfa_verified', self.client.session)
+        for url in ('/api/auth/mfa/enroll/begin', '/api/auth/mfa/enroll/confirm',
+                    '/api/account/passkeys/register/options', '/api/account/mfa/email/begin'):
+            response = self.post(url, {'code': 'invalid'})
+            self.assertEqual((response.status_code, response.json()['code']), (401, 'authentication_required'))
+        self.assertEqual(self.client.session['mfa_pending'], pending)
+        self.assertEqual(mfa.remaining_recovery_codes(self.user), 10)
+
+    def test_pending_logout_is_401_and_does_not_cancel_ordinary_mode_attempt(self):
+        self.login()
+        pending = dict(self.client.session['mfa_pending'])
+        response = self.post('/api/auth/logout')
+        self.assertEqual((response.status_code, response.json()['code']), (401, 'authentication_required'))
+        self.assertEqual(response['WWW-Authenticate'], 'Session')
+        self.assertEqual(self.client.session['mfa_pending'], pending)
+        # Cancellation differs from gateway mode. This code can still complete
+        # the existing pending attempt; this test does not introduce a cancel API.
+        self.assertEqual(self.post('/api/auth/mfa/verify', {'code': self.codes[0]}).status_code, 200)
+
+    def test_csrf_rejection_and_validation_do_not_consume_factor_or_count_failures(self):
+        self.login()
+        pending = dict(self.client.session['mfa_pending'])
+        token = self.client.get('/api/auth/csrf').json()['csrfToken']
+        for headers in ({}, {'HTTP_X_CSRFTOKEN': 'invalid'},
+                        {'HTTP_X_CSRFTOKEN': token, 'HTTP_ORIGIN': 'https://foreign.example'}):
+            response = self.client.post('/api/auth/mfa/verify', {'code': self.codes[0]}, format='json', **headers)
+            self.assertEqual((response.status_code, response.json()['code']), (403, 'csrf_failed'))
+        malformed = self.post('/api/auth/mfa/verify', {'code': 'x' * 33})
+        self.assertEqual((malformed.status_code, malformed.json()['code']), (400, 'validation_error'))
+        self.assertEqual(MfaDevice.objects.get(user=self.user).failed_attempts, 0)
+        self.assertEqual(mfa.remaining_recovery_codes(self.user), 10)
+        self.assertEqual(self.client.session['mfa_pending'], pending)
+
+    def test_bad_code_accounting_survives_http_error_and_success_cleans_pending_state(self):
+        self.login()
+        pending = dict(self.client.session['mfa_pending'])
+        old_key = self.client.session.session_key
+        rejected = self.post('/api/auth/mfa/verify', {'code': 'invalid'})
+        self.assertEqual(rejected.status_code, 401)
+        self.assertEqual(rejected.json(), {'code': 'mfa_invalid_code', 'detail': 'That code is not valid.'})
+        self.assertIn('no-store', rejected['Cache-Control'])
+        self.assertEqual(MfaDevice.objects.get(user=self.user).failed_attempts, 1)
+        self.assertEqual(self.client.session['mfa_pending'], pending)
+        done = self.post('/api/auth/mfa/verify', {'code': self.codes[0]})
+        self.assertEqual(done.status_code, 200)
+        self.assertEqual(set(done.json()), {'id', 'username', 'email', 'workspaces', 'mfa_method', 'recovery_codes_remaining'})
+        self.assertEqual((done.json()['mfa_method'], done.json()['recovery_codes_remaining']), ('recovery', 9))
+        self.assertIn('no-store', done['Cache-Control'])
+        self.assertNotEqual(self.client.session.session_key, old_key)
+        self.assertFalse(Session.objects.filter(session_key=old_key).exists())
+        self.assertNotIn('mfa_pending', self.client.session)
+        self.assertIs(self.client.session['mfa_verified'], True)
+        self.assertEqual(MfaDevice.objects.get(user=self.user).failed_attempts, 0)
+        used = self.user.mfa_device.recovery_codes.filter(used_at__isnull=False)
+        self.assertEqual(used.count(), 1)
+        used_at = used.get().used_at
+        self.post('/api/auth/logout')
+        self.login()
+        replay = self.post('/api/auth/mfa/verify', {'code': self.codes[0]})
+        self.assertEqual((replay.status_code, replay.json()['code']), (401, 'mfa_invalid_code'))
+        self.assertEqual(mfa.remaining_recovery_codes(self.user), 9)
+        self.assertEqual(used.get().used_at, used_at)
+        self.assertEqual(MfaDevice.objects.get(user=self.user).failed_attempts, 1)
+
+    def test_http_totp_replay_rejected_at_same_time_step(self):
+        now = time.time()
+        code = totp.totp_at(self.secret, now)
+        with mock.patch('accounts.totp.time.time', return_value=now):
+            self.login()
+            self.assertEqual(self.post('/api/auth/mfa/verify', {'code': code}).json()['mfa_method'], 'totp')
+            step = MfaDevice.objects.get(user=self.user).last_used_step
+            self.post('/api/auth/logout')
+            self.login()
+            replay = self.post('/api/auth/mfa/verify', {'code': code})
+        self.assertEqual((replay.status_code, replay.json()['code']), (401, 'mfa_invalid_code'))
+        device = MfaDevice.objects.get(user=self.user)
+        self.assertEqual(device.last_used_step, step)
+        self.assertEqual(device.failed_attempts, 1)
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_expired_pending_attempt_is_removed_without_factor_accounting(self):
+        self.login()
+        session = self.client.session
+        session['mfa_pending'] = {**session['mfa_pending'], 'ts': int(time.time()) - 301}
+        session.save()
+        response = self.post('/api/auth/mfa/verify', {'code': self.codes[0]})
+        self.assertEqual(response.json(), {'code': 'mfa_session_expired', 'detail': 'Sign in again.'})
+        self.assertEqual(response.status_code, 401)
+        self.assertNotIn('mfa_pending', self.client.session)
+        self.assertNotIn('_auth_user_id', self.client.session)
+        self.assertEqual(MfaDevice.objects.get(user=self.user).failed_attempts, 0)
+        self.assertEqual(mfa.remaining_recovery_codes(self.user), 10)
+
+    @override_settings(MFA_LOCKOUT_THRESHOLD=2)
+    def test_lockout_persists_after_correct_factor_and_new_primary_attempt(self):
+        self.login()
+        for count in (1, 2):
+            response = self.post('/api/auth/mfa/verify', {'code': 'invalid'})
+            self.assertEqual((response.status_code, response.json()['code']), (401, 'mfa_invalid_code'))
+            self.assertEqual(MfaDevice.objects.get(user=self.user).failed_attempts, count)
+        locked_at = MfaDevice.objects.get(user=self.user).locked_at
+        self.assertIsNotNone(locked_at)
+        self.login()
+        response = self.post('/api/auth/mfa/verify', {'code': self.codes[0]})
+        self.assertEqual((response.status_code, response.json()['code']), (403, 'mfa_locked'))
+        device = MfaDevice.objects.get(user=self.user)
+        self.assertEqual((device.failed_attempts, device.locked_at), (2, locked_at))
+        self.assertEqual(mfa.remaining_recovery_codes(self.user), 10)
+
 
 @override_settings(MFA_REQUIRED=True)
 class EnforcementTests(HttpMixin, TestCase):
@@ -183,6 +300,63 @@ class EnforcementTests(HttpMixin, TestCase):
             self.client.force_login(user)
             self.assertEqual(self.client.get("/api/workspaces/").status_code, 200)
 
+    def test_enrollment_missing_begin_and_bad_confirm_have_distinct_contracts(self):
+        user = User.objects.create_user(username='new-enrollment', password=PW)
+        response = self.login(user.username)
+        self.assertTrue(response.json()['mfa_enrollment_required'])
+        self.assertEqual(self.client.session['_auth_user_id'], str(user.pk))
+        self.assertIsNot(self.client.session.get('mfa_verified'), True)
+        missing = self.post('/api/auth/mfa/enroll/confirm', {'code': 'invalid'})
+        self.assertEqual((missing.status_code, missing.json()['code']), (400, 'mfa_not_started'))
+        begun = self.post('/api/auth/mfa/enroll/begin')
+        self.assertEqual(begun.status_code, 200)
+        self.assertEqual(set(begun.json()), {'secret', 'otpauth_uri', 'qr_svg'})
+        self.assertIn('no-store', begun['Cache-Control'])
+        key = self.client.session.session_key
+        device = MfaDevice.objects.get(user=user)
+        encrypted = device.secret_encrypted
+        self.assertIsNone(device.confirmed_at)
+        for _ in range(2):
+            bad = self.post('/api/auth/mfa/enroll/confirm', {'code': 'invalid'})
+            self.assertEqual((bad.status_code, bad.json()['code']), (400, 'mfa_invalid_code'))
+        device.refresh_from_db()
+        # Enrollment confirmation is not charged to the sign-in failure counter.
+        self.assertEqual((device.failed_attempts, device.locked_at, device.secret_encrypted), (0, None, encrypted))
+        self.assertEqual(mfa.remaining_recovery_codes(user), 0)
+        self.assertEqual(self.client.get('/api/workspaces/').status_code, 403)
+        done = self.post('/api/auth/mfa/enroll/confirm', {'code': self.code_now(begun.json()['secret'])})
+        self.assertEqual(done.status_code, 200)
+        self.assertEqual(set(done.json()), {'recovery_codes'})
+        self.assertEqual(len(done.json()['recovery_codes']), 10)
+        self.assertNotEqual(self.client.session.session_key, key)
+        self.assertFalse(Session.objects.filter(session_key=key).exists())
+        self.assertIs(self.client.session['mfa_verified'], True)
+        status = self.client.get('/api/auth/mfa/status')
+        self.assertEqual(status.json(), {'enrolled': True, 'required': True, 'verified': True, 'recovery_codes_remaining': 10})
+        self.assertNotIn('recovery_codes', status.json())
+        stored = list(device.recovery_codes.values_list('code_hash', flat=True))
+        for code in done.json()['recovery_codes']:
+            self.assertTrue(any(totp.check_recovery_code(code, value) for value in stored))
+        before = list(device.recovery_codes.values())
+        again = self.post('/api/auth/mfa/enroll/confirm', {'code': 'invalid'})
+        self.assertEqual((again.status_code, again.json()['code']), (409, 'mfa_already_enrolled'))
+        self.assertNotIn('recovery_codes', again.json())
+        self.assertEqual(list(device.recovery_codes.values()), before)
+
+    def test_authenticated_factor_completion_cycles_session_without_rotating_csrf(self):
+        user, _secret, codes = make_enrolled('existing-session')
+        self.client.force_login(user)
+        key = self.client.session.session_key
+        csrf = self.client.get('/api/auth/csrf').json()['csrfToken']
+        done = self.post('/api/auth/mfa/verify', {'code': codes[0]})
+        self.assertEqual(done.status_code, 200)
+        self.assertNotEqual(self.client.session.session_key, key)
+        self.assertFalse(Session.objects.filter(session_key=key).exists())
+        # This completion cycles the key; unlike Django login, it does not itself
+        # rotate CSRF. The pre-completion token remains valid for the logout POST.
+        response = self.client.post('/api/auth/logout', HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(response.status_code, 204)
+
 
 class AdminResetTests(TestCase):
     def test_admin_shows_no_secrets_and_deleting_resets(self):
@@ -222,3 +396,20 @@ class ThrottleTests(HttpMixin, TestCase):
         User.objects.create_user(username="alice", password=PW)
         for _ in range(12):
             self.assertEqual(self.post("/api/auth/login", {"username": "alice", "password": "wrong"}).status_code, 401)
+
+    @override_settings(AUTH_THROTTLE_RATES={'auth_login': '2/min', 'mfa': '2/min'})
+    def test_throttle_headers_scopes_and_ip_counters_remain_distinct(self):
+        User.objects.create_user(username='alice', password=PW)
+        for _ in range(2):
+            self.assertEqual(self.login().status_code, 200)
+        blocked = self.login()
+        self.assertEqual((blocked.status_code, blocked.json()['code']), (429, 'throttled'))
+        self.assertEqual(set(blocked.json()), {'detail', 'code'})
+        self.assertTrue(1 <= int(blocked['Retry-After']) <= 60)
+        # A separate scope still reaches validation; no enrolled device exists.
+        factor = self.post('/api/auth/mfa/verify', {'code': 'invalid'})
+        self.assertEqual((factor.status_code, factor.json()['code']), (400, 'mfa_not_enrolled'))
+        token = self.client.get('/api/auth/csrf').json()['csrfToken']
+        other_ip = self.client.post('/api/auth/login', {'username': 'alice', 'password': 'wrong'}, format='json',
+                                    HTTP_X_CSRFTOKEN=token, REMOTE_ADDR='198.51.100.2')
+        self.assertEqual((other_ip.status_code, other_ip.json()['code']), (401, 'invalid_credentials'))

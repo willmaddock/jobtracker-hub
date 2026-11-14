@@ -5,12 +5,13 @@ from unittest import mock
 
 from django.core import mail
 from django.core.cache import cache
+from django.contrib.sessions.models import Session
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from . import email_signin
-from .models import SignInCode, User, Workspace
+from .models import EmailCode, MfaDevice, SignInCode, User, Workspace
 from .tests_mfa_login import HttpMixin, make_enrolled
 
 SETTINGS = dict(EMAIL_SIGNIN_ENABLED=True, EMAIL_SIGNUP_OPEN=True, MFA_EMAIL_FROM="no-reply@example.test")
@@ -24,6 +25,7 @@ def last_code():
 class Base(HttpMixin, TestCase):
     def setUp(self):
         cache.clear()
+        self.addCleanup(cache.clear)
         self.client = APIClient(enforce_csrf_checks=True)
 
     def start(self, address=ADDRESS, client=None):
@@ -259,3 +261,192 @@ class UnitTests(TestCase):
         for bad in ("", "bob", "bob@", "a b@example.test"):
             with self.assertRaises(email_signin.InvalidAddress):
                 email_signin.normalize_address(bad)
+
+
+@override_settings(**{**SETTINGS, 'EMAIL_SIGNUP_OPEN': False,
+                      'MAILERS': {'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}}})
+class PrimaryEmailContractTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.user = User.objects.create_user('email-contract', email=ADDRESS, password='fixture')
+
+    def test_anonymous_and_authenticated_csrf_rejections_do_not_send_or_consume_codes(self):
+        response = self.client.post('/api/auth/email/start', {'email': ADDRESS}, format='json')
+        self.assertEqual((response.status_code, response.json()['code']), (403, 'csrf_failed'))
+        self.assertFalse(SignInCode.objects.exists())
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(self.start().status_code, 200)
+        code = last_code()
+        token = self.client.get('/api/auth/csrf').json()['csrfToken']
+        for headers in ({}, {'HTTP_X_CSRFTOKEN': 'invalid'},
+                        {'HTTP_X_CSRFTOKEN': token, 'HTTP_ORIGIN': 'https://foreign.example'}):
+            response = self.client.post('/api/auth/email/verify', {'email': ADDRESS, 'code': code},
+                                        format='json', **headers)
+            self.assertEqual((response.status_code, response.json()['code']), (403, 'csrf_failed'))
+        row = SignInCode.objects.get(address=ADDRESS)
+        self.assertEqual(row.attempts, 0)
+        self.assertIsNone(row.used_at)
+        self.client.force_login(self.user)
+        for path, payload in [('/api/auth/email/start', {'email': ADDRESS}),
+                              ('/api/auth/email/verify', {'email': ADDRESS, 'code': code})]:
+            response = self.client.post(path, payload, format='json')
+            self.assertEqual((response.status_code, response.json()['code']), (403, 'csrf_failed'))
+        self.assertEqual(len(mail.outbox), 1)
+        row.refresh_from_db()
+        self.assertEqual(row.attempts, 0)
+        self.assertIsNone(row.used_at)
+
+    def test_known_and_unknown_addresses_share_response_and_exact_resend_contract(self):
+        now = timezone.now()
+        with mock.patch('accounts.email_signin.timezone.now', return_value=now):
+            for address in (ADDRESS, 'absent@example.test'):
+                first = self.start(address)
+                self.assertEqual((first.status_code, first.json()), (200, {'sent': True}))
+                self.assertIn('no-store', first['Cache-Control'])
+                again = self.start(address)
+                self.assertEqual(again.status_code, 429)
+                self.assertEqual(again.json(), {
+                    'code': 'email_code_wait',
+                    'detail': 'A code was sent recently. Wait a moment before asking for another.',
+                    'retry_after': 60,
+                })
+                self.assertEqual(again['Retry-After'], '60')
+                self.assertIn('no-store', again['Cache-Control'])
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [ADDRESS])
+        eligible = SignInCode.objects.get(address=ADDRESS)
+        blocked = SignInCode.objects.get(address='absent@example.test')
+        self.assertIsNone(eligible.used_at)
+        self.assertIsNotNone(blocked.used_at)
+        self.assertEqual(eligible.expires_at, now + timedelta(minutes=10))
+        self.assertEqual(User.objects.count(), 1)
+        self.assertFalse(Workspace.objects.exists())
+
+    def test_email_attempt_counters_commit_and_burn_without_creating_session(self):
+        self.start()
+        good = last_code()
+        bad = '000000' if good != '000000' else '111111'
+        for attempt in range(1, 6):
+            response = self.verify(bad)
+            self.assertEqual(response.status_code, 401)
+            self.assertEqual(response.json(), {'code': 'email_code_invalid', 'detail': 'That code is not valid or has expired.'})
+            self.assertIn('no-store', response['Cache-Control'])
+            row = SignInCode.objects.get(address=ADDRESS)
+            self.assertEqual(row.attempts, attempt)
+            self.assertEqual(row.used_at is not None, attempt == 5)
+            self.assertNotIn('_auth_user_id', self.client.session)
+        burned_at = row.used_at
+        self.assertEqual(self.verify(good).status_code, 401)
+        row.refresh_from_db()
+        self.assertEqual((row.attempts, row.used_at), (5, burned_at))
+        self.assertEqual(User.objects.count(), 1)
+
+    def test_expired_email_code_is_not_consumed_or_charged_as_a_guess(self):
+        self.start()
+        code = last_code()
+        SignInCode.objects.update(expires_at=timezone.now()-timedelta(seconds=1))
+        response = self.verify(code)
+        self.assertEqual((response.status_code, response.json()['code']), (401, 'email_code_invalid'))
+        row = SignInCode.objects.get(address=ADDRESS)
+        self.assertEqual(row.attempts, 0)
+        self.assertIsNone(row.used_at)
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_primary_email_completion_rotates_session_and_consumes_only_its_code(self):
+        self.start()
+        code = last_code()
+        session = self.client.session
+        session['anonymous_fixture'] = True
+        session.save()
+        key = session.session_key
+        csrf = self.client.get('/api/auth/csrf').json()['csrfToken']
+        response = self.verify(code)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(set(response.json()), {'id', 'username', 'email', 'workspaces', 'mfa_method', 'new_account'})
+        self.assertEqual((response.json()['id'], response.json()['mfa_method'], response.json()['new_account']),
+                         (self.user.pk, 'email_signin', False))
+        self.assertNotEqual(self.client.session.session_key, key)
+        self.assertFalse(Session.objects.filter(session_key=key).exists())
+        self.assertIs(self.client.session['mfa_verified'], True)
+        self.assertNotIn('mfa_pending', self.client.session)
+        row = SignInCode.objects.get(address=ADDRESS)
+        self.assertEqual(row.attempts, 1)
+        self.assertIsNotNone(row.used_at)
+        old_token = self.client.post('/api/auth/logout', HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual((old_token.status_code, old_token.json()['code']), (403, 'csrf_failed'))
+        self.assertFalse(Workspace.objects.exists())
+
+    @override_settings(AUTH_THROTTLE_RATES={'email_signin': '2/min'})
+    def test_email_start_and_verify_share_ip_throttle_distinct_from_resend_error(self):
+        self.assertEqual(self.start().status_code, 200)
+        self.assertEqual(self.verify('invalid').status_code, 401)
+        blocked = self.start('another@example.test')
+        self.assertEqual((blocked.status_code, blocked.json()['code']), (429, 'throttled'))
+        self.assertEqual(set(blocked.json()), {'detail', 'code'})
+        self.assertTrue(1 <= int(blocked['Retry-After']) <= 60)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertFalse(SignInCode.objects.filter(address='another@example.test').exists())
+
+    @override_settings(MFA_REQUIRED=True, EMAIL_SIGNIN_SATISFIES_MFA=False)
+    def test_primary_email_enrollment_phase_has_identity_but_no_verified_product_access(self):
+        self.start()
+        response = self.verify(last_code())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(set(response.json()), {'id', 'username', 'email', 'workspaces', 'mfa_enrollment_required', 'new_account'})
+        self.assertIs(response.json()['mfa_enrollment_required'], True)
+        self.assertEqual(self.client.session['_auth_user_id'], str(self.user.pk))
+        self.assertIsNot(self.client.session.get('mfa_verified'), True)
+        self.assertNotIn('mfa_pending', self.client.session)
+        self.assertEqual(self.client.get('/api/auth/me').status_code, 200)
+        self.assertEqual(self.client.get('/api/auth/mfa/status').json(), {
+            'enrolled': False, 'required': True, 'verified': False, 'recovery_codes_remaining': 0,
+        })
+        for url in ('/api/workspaces/', '/api/account/passkeys/', '/api/account/mfa/email/'):
+            response = self.client.get(url)
+            self.assertEqual((response.status_code, response.json()['code']), (403, 'mfa_enrollment_required'))
+        for url in ('/app/account/profile/', '/app/account/preferences/'):
+            response = self.client.get(url)
+            self.assertEqual((response.status_code, response['Location']), (302, '/'))
+
+
+@override_settings(**{**SETTINGS, 'EMAIL_SIGNUP_OPEN': False, 'MFA_EMAIL_CODES_ENABLED': True,
+                      'MAILERS': {'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}}})
+class PrimaryEmailFactorOfferTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.user, self.secret, self.codes = make_enrolled('factor-offer')
+        self.user.email = ADDRESS
+        self.user.save(update_fields=['email'])
+        MfaDevice.objects.filter(user=self.user).update(email_codes_address=ADDRESS)
+
+    def test_password_and_email_primary_offer_different_factors_with_same_pending_schema(self):
+        password = self.login(self.user.username)
+        self.assertEqual(password.json(), {'mfa_required': True, 'passkey_available': False, 'email_code_available': True})
+        password_pending = dict(self.client.session['mfa_pending'])
+        email = self.sign_in()
+        self.assertEqual(email.json(), {'mfa_required': True, 'passkey_available': False, 'email_code_available': False})
+        email_pending = dict(self.client.session['mfa_pending'])
+        self.assertEqual(password_pending['uid'], email_pending['uid'])
+        self.assertEqual(set(password_pending), {'uid', 'ts'})
+        self.assertEqual(set(email_pending), {'uid', 'ts'})
+        self.assertNotIn('_auth_user_id', self.client.session)
+        self.assertIsNot(self.client.session.get('mfa_verified'), True)
+
+    def test_primary_email_offer_flag_is_not_an_email_mfa_endpoint_authorization_gate(self):
+        # Existing inconsistency, not a desired-policy assertion: the response
+        # suppresses emailed MFA, but the configured factor endpoint still admits
+        # the pending user. No production enforcement is changed in this stage.
+        response = self.sign_in()
+        self.assertIs(response.json()['email_code_available'], False)
+        sent = self.post('/api/auth/mfa/email/send')
+        self.assertEqual((sent.status_code, sent.json()), (200, {'sent_to': 'n***@example.test'}))
+        self.assertEqual(mail.outbox[-1].to, [ADDRESS])
+        code = last_code()
+        completed = self.post('/api/auth/mfa/email/verify', {'code': code})
+        self.assertEqual(completed.status_code, 200)
+        self.assertEqual((completed.json()['id'], completed.json()['mfa_method']), (self.user.pk, 'email'))
+        self.assertIs(self.client.session['mfa_verified'], True)
+        row = EmailCode.objects.get(device__user=self.user)
+        self.assertEqual(row.purpose, EmailCode.PURPOSE_SIGNIN)
+        self.assertIsNotNone(row.used_at)
+        self.assertEqual(row.attempts, 1)
