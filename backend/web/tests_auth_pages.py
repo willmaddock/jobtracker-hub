@@ -1,5 +1,7 @@
 """Native auth presentation uses disposable cookies and the unchanged native APIs."""
 from copy import deepcopy
+from datetime import timedelta
+import re
 import time
 from unittest import mock
 
@@ -10,15 +12,17 @@ from django.db import connection
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.functional import SimpleLazyObject
 from rest_framework.test import APIClient
 
 from accounts import mfa, totp
-from accounts.models import MfaDevice, SignInCode, EmailCode, User, Workspace
+from accounts.models import MfaDevice, SignInCode, EmailCode, MfaRecoveryCode, User, Workspace
 from accounts.tests_mfa_login import make_enrolled
 from . import auth_views
 
-ROUTES = ('sign-in', 'continue', 'verify', 'help', 'enrollment-required')
+ROUTES = {name: '/auth/' + name + '/' for name in ('sign-in', 'continue', 'verify', 'help', 'enrollment-required', 'recovery')}
+ROUTES['email-mfa'] = '/auth/verify/email/'
 
 
 @override_settings(JTH_GATEWAY=False, MFA_REQUIRED=True, AUTH_THROTTLE_RATES={},
@@ -42,10 +46,11 @@ class AuthPageTests(TestCase):
                          'password': 'pw123456' if user.pk == self.user.pk else 'fixture-password'})
 
     def test_named_routes_and_anonymous_navigation(self):
-        targets = {'sign-in': 200, 'continue': 302, 'verify': 302, 'help': 200, 'enrollment-required': 302}
+        targets = {'sign-in': 200, 'continue': 302, 'verify': 302, 'help': 200, 'enrollment-required': 302,
+                   'recovery': 302, 'email-mfa': 302}
         for name, status in targets.items():
             url = reverse('auth:' + name)
-            self.assertEqual(url, '/auth/' + name + '/')
+            self.assertEqual(url, ROUTES[name])
             response = self.client.get(url)
             self.assertEqual(response.status_code, status)
             if status == 302:
@@ -209,7 +214,8 @@ class AuthPageTests(TestCase):
         request = RequestFactory().get('/auth/sign-in/')
         request.user = SimpleLazyObject(forbidden)
         with mock.patch.object(auth_views, 'project_auth_state', side_effect=AssertionError('Gateway projection')):
-            for view in (auth_views.sign_in, auth_views.continue_auth, auth_views.verify, auth_views.help_page, auth_views.enrollment_required):
+            for view in (auth_views.sign_in, auth_views.continue_auth, auth_views.verify, auth_views.help_page,
+                         auth_views.enrollment_required, auth_views.recovery, auth_views.email_mfa):
                 self.assertEqual(view(request).status_code, 404)
         client = Client()
         for name in ROUTES:
@@ -218,3 +224,234 @@ class AuthPageTests(TestCase):
             self.assertNotIn('X-JTH-Context', response)
             self.assertFalse(response.cookies)
         self.assertFalse(EmailCode.objects.exists())
+
+
+@override_settings(JTH_GATEWAY=False, MFA_REQUIRED=True, MFA_EMAIL_CODES_ENABLED=True,
+                   MFA_EMAIL_FROM='no-reply@example.test', EMAIL_SIGNIN_ENABLED=True, EMAIL_SIGNUP_OPEN=False,
+                   AUTH_THROTTLE_RATES={}, MAILERS={'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}})
+class AlternativePageTests(TestCase):
+    post = AuthPageTests.post
+    login = AuthPageTests.login
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.client = APIClient(enforce_csrf_checks=True)
+        self.user, self.secret, self.codes = make_enrolled('native-alternatives')
+        self.user.email = 'primary@example.test'
+        self.user.save(update_fields=['email'])
+        MfaDevice.objects.filter(user=self.user).update(email_codes_address='pinned@example.test')
+        self.workspace = Workspace.objects.create(owner=self.user, name='PRIVATE ALTERNATIVE WORKSPACE')
+
+    def send(self):
+        response = self.post('/api/auth/mfa/email/send', {})
+        self.assertEqual(response.status_code, 200)
+        return re.search(r'code is (\d{6})', mail.outbox[-1].body).group(1)
+
+    def primary_email(self):
+        self.assertEqual(self.post('/api/auth/email/start', {'email': self.user.email}).status_code, 200)
+        code = re.search(r'code is (\d{6})', mail.outbox[-1].body).group(1)
+        response = self.post('/api/auth/email/verify', {'email': self.user.email, 'code': code})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()['email_code_available'])
+
+    def test_eligible_navigation_and_refresh_never_issue_codes_or_renew_pending(self):
+        self.login()
+        before = dict(self.client.session)
+        device = MfaDevice.objects.get(user=self.user)
+        for name in ('verify', 'recovery', 'email-mfa', 'help', 'email-mfa'):
+            with CaptureQueriesContext(connection) as queries:
+                response = self.client.get(reverse('auth:' + name))
+            self.assertEqual(response.status_code, 200)
+            self.assertNotContains(response, 'PRIVATE ALTERNATIVE WORKSPACE')
+            self.assertFalse([q['sql'] for q in queries if Workspace._meta.db_table in q['sql'].lower()])
+            for code in self.codes:
+                self.assertNotContains(response, code)
+            self.assertEqual(dict(self.client.session), before)
+        self.assertContains(self.client.get(reverse('auth:verify')), reverse('auth:email-mfa'))
+        self.assertContains(self.client.get(reverse('auth:verify')), reverse('auth:recovery'))
+        self.assertFalse(EmailCode.objects.exists())
+        self.assertEqual(len(mail.outbox), 0)
+        device.refresh_from_db()
+        self.assertEqual(device.failed_attempts, 0)
+        self.assertEqual(mfa.remaining_recovery_codes(self.user), 10)
+
+    def test_recovery_is_server_validated_single_use_without_redisplay_or_regeneration(self):
+        self.login()
+        page = self.client.get(reverse('auth:recovery'))
+        self.assertContains(page, 'data-auth-action="recovery"')
+        self.assertNotContains(page, 'pattern=')
+        invalid = self.post('/api/auth/mfa/verify', {'code': 'not-a-saved-code'})
+        self.assertEqual((invalid.status_code, invalid.json()['code']), (401, 'mfa_invalid_code'))
+        self.assertEqual(MfaDevice.objects.get(user=self.user).failed_attempts, 1)
+        before = self.client.session.session_key
+        done = self.post('/api/auth/mfa/verify', {'code': self.codes[0]})
+        self.assertEqual(done.status_code, 200)
+        self.assertEqual(done.json()['mfa_method'], 'recovery')
+        self.assertEqual(done.json()['recovery_codes_remaining'], 9)
+        self.assertNotEqual(self.client.session.session_key, before)
+        self.assertEqual([w['id'] for w in done.json()['workspaces']], [self.workspace.pk])
+        self.assertEqual(self.client.get(reverse('auth:continue'))['Location'], '/app/')
+        self.post('/api/auth/logout', {})
+        self.login()
+        replay = self.post('/api/auth/mfa/verify', {'code': self.codes[0]})
+        self.assertEqual((replay.status_code, replay.json()['code']), (401, 'mfa_invalid_code'))
+        self.assertEqual(MfaRecoveryCode.objects.filter(device__user=self.user).count(), 10)
+        self.assertEqual(mfa.remaining_recovery_codes(self.user), 9)
+        MfaRecoveryCode.objects.filter(device__user=self.user).update(used_at=timezone.now())
+        self.assertNotContains(self.client.get(reverse('auth:verify')), reverse('auth:recovery'))
+        unavailable = self.client.get(reverse('auth:recovery'))
+        self.assertContains(unavailable, 'Verification is unavailable')
+        self.assertNotContains(unavailable, 'auth-form')
+
+    def test_email_send_and_verify_use_pinned_address_with_no_client_destination(self):
+        self.login()
+        response = self.post('/api/auth/mfa/email/send', {'address': 'attacker@example.test', 'email': 'attacker@example.test'})
+        self.assertEqual((response.status_code, response.json()), (200, {'sent_to': 'p***@example.test'}))
+        self.assertEqual(mail.outbox[-1].to, ['pinned@example.test'])
+        code = re.search(r'code is (\d{6})', mail.outbox[-1].body).group(1)
+        pending = dict(self.client.session['mfa_pending'])
+        wrong = '000000' if code != '000000' else '111111'
+        invalid = self.post('/api/auth/mfa/email/verify', {'code': wrong})
+        self.assertEqual((invalid.status_code, invalid.json()['code']), (401, 'email_code_invalid'))
+        self.assertEqual(MfaDevice.objects.get(user=self.user).failed_attempts, 1)
+        self.assertEqual(self.client.session['mfa_pending'], pending)
+        done = self.post('/api/auth/mfa/email/verify', {'code': code})
+        self.assertEqual((done.status_code, done.json()['mfa_method']), (200, 'email'))
+        self.assertEqual([w['id'] for w in done.json()['workspaces']], [self.workspace.pk])
+        self.assertIs(self.client.session['mfa_verified'], True)
+        self.assertEqual(MfaDevice.objects.get(user=self.user).failed_attempts, 0)
+        self.post('/api/auth/logout', {})
+        self.login()
+        replay = self.post('/api/auth/mfa/email/verify', {'code': code})
+        self.assertEqual((replay.status_code, replay.json()['code']), (401, 'email_code_invalid'))
+
+    def test_resend_cooldown_and_request_throttle_preserve_state_and_counters(self):
+        self.login()
+        code = self.send()
+        before = dict(self.client.session)
+        response = self.post('/api/auth/mfa/email/send', {})
+        self.assertEqual((response.status_code, response.json()['code']), (429, 'email_code_wait'))
+        self.assertTrue(1 <= int(response['Retry-After']) <= 60)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(dict(self.client.session), before)
+        self.assertEqual(MfaDevice.objects.get(user=self.user).failed_attempts, 0)
+        self.assertEqual(EmailCode.objects.get().attempts, 0)
+        with override_settings(AUTH_THROTTLE_RATES={'mfa': '1/min'}):
+            cache.clear()
+            self.assertEqual(self.post('/api/auth/mfa/email/send', {}).json()['code'], 'email_code_wait')
+            denied = self.post('/api/auth/mfa/email/verify', {'code': code})
+            self.assertEqual((denied.status_code, denied.json()['code']), (429, 'throttled'))
+            self.assertIn('Retry-After', denied)
+        self.assertIsNone(EmailCode.objects.get().used_at)
+
+    def test_expired_email_code_is_rejected_without_fabricating_attempt_counts(self):
+        self.login()
+        code = self.send()
+        EmailCode.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
+        response = self.post('/api/auth/mfa/email/verify', {'code': code})
+        self.assertEqual((response.status_code, response.json()['code']), (401, 'email_code_invalid'))
+        self.assertEqual(MfaDevice.objects.get(user=self.user).failed_attempts, 1)
+        self.assertEqual(EmailCode.objects.get().attempts, 0)
+        self.assertNotIn('workspaces', response.json())
+
+    def test_email_primary_and_old_password_code_cannot_enable_emailed_second_factor(self):
+        for required in (True, False):
+            with self.subTest(required=required), override_settings(MFA_REQUIRED=required):
+                self.client = APIClient(enforce_csrf_checks=True)
+                self.login()
+                EmailCode.objects.update(created_at=timezone.now() - timedelta(hours=2))
+                old_code = self.send()
+                self.primary_email()
+                before = dict(self.client.session)
+                device = MfaDevice.objects.get(user=self.user)
+                row = EmailCode.objects.latest('pk')
+                sent_count = len(mail.outbox)
+                self.assertNotContains(self.client.get(reverse('auth:verify')), reverse('auth:email-mfa'))
+                page = self.client.get(reverse('auth:email-mfa'))
+                self.assertContains(page, 'Verification is unavailable')
+                self.assertNotContains(page, 'email-send-form')
+                self.assertNotContains(page, 'auth-form')
+                for url in ('/api/auth/mfa/email/send', '/api/auth/mfa/email/verify'):
+                    response = self.post(url, {'code': old_code, 'primary_method': 'password'})
+                    self.assertEqual((response.status_code, response.json()['code']), (403, 'mfa_method_not_allowed'))
+                row.refresh_from_db()
+                device.refresh_from_db()
+                self.assertIsNone(row.used_at)
+                self.assertEqual((row.attempts, device.failed_attempts, len(mail.outbox)), (0, 0, sent_count))
+                self.assertEqual(dict(self.client.session), before)
+                # A fresh primary email code is subject to its unchanged resend cooldown.
+                SignInCode.objects.update(created_at=timezone.now() - timedelta(hours=2))
+
+    def test_missing_legacy_unknown_and_invalid_provenance_never_offers_email(self):
+        self.login()
+        original = dict(self.client.session['mfa_pending'])
+        for method in (None, 'unknown', {}, 'email'):
+            marker = {k: v for k, v in original.items() if k != 'primary_method'}
+            if method is not None:
+                marker['primary_method'] = method
+            session = self.client.session
+            session['mfa_pending'] = marker
+            session.save()
+            page = self.client.get(reverse('auth:email-mfa'))
+            self.assertContains(page, 'Verification is unavailable')
+            self.assertNotContains(page, 'email-send-form')
+            for route in ('/api/auth/mfa/email/send', '/api/auth/mfa/email/verify'):
+                response = self.post(route, {'code': '000000'})
+                self.assertEqual((response.status_code, response.json()['code']), (403, 'mfa_method_not_allowed'))
+            self.assertEqual(self.client.session['mfa_pending'], marker)
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(MfaDevice.objects.get(user=self.user).failed_attempts, 0)
+
+    def test_expired_and_malformed_attempts_require_restart_for_both_alternatives(self):
+        self.login()
+        original = dict(self.client.session['mfa_pending'])
+        for marker in ({}, {**original, 'ts': int(time.time()) - 301}, None):
+            for name in ('recovery', 'email-mfa'):
+                session = self.client.session
+                session['mfa_pending'] = marker
+                session.save()
+                response = self.client.get(reverse('auth:' + name), follow=True)
+                self.assertContains(response, 'Start a fresh sign-in')
+                self.assertLessEqual(len(response.redirect_chain), 1)
+                self.assertEqual(self.client.session['mfa_pending'], marker)
+        for route in ('/api/auth/mfa/verify', '/api/auth/mfa/email/verify'):
+            response = self.post(route, {'code': self.codes[0]})
+            self.assertEqual((response.status_code, response.json()['code']), (401, 'mfa_session_expired'))
+
+    def test_account_switch_and_authenticated_without_password_provenance_fail_conservatively(self):
+        self.client.force_login(self.user)
+        self.assertNotContains(self.client.get(reverse('auth:verify')), reverse('auth:email-mfa'))
+        self.assertNotContains(self.client.get(reverse('auth:email-mfa')), 'email-send-form')
+        self.assertEqual(self.post('/api/auth/mfa/email/send', {}).json()['code'], 'mfa_method_not_allowed')
+        session = self.client.session
+        session['mfa_verified'] = True
+        session.save()
+        other, _, _ = make_enrolled('cross-account-alternative')
+        self.post('/api/auth/login', {'username': other.username, 'password': 'pw123456'})
+        for name in ('email-mfa', 'recovery'):
+            self.assertContains(self.client.get(reverse('auth:' + name), follow=True), 'Start a fresh sign-in')
+        self.assertNotIn('workspaces', self.client.get('/api/auth/me').json())
+        self.assertEqual(self.client.get('/api/workspaces/').status_code, 403)
+
+    def test_lockout_is_shared_and_no_alternative_is_presented_as_a_bypass(self):
+        self.login()
+        code = self.send()
+        MfaDevice.objects.filter(user=self.user).update(locked_at=timezone.now())
+        for name in ('recovery', 'email-mfa'):
+            response = self.client.get(reverse('auth:' + name))
+            self.assertContains(response, 'account-wide verification lockout')
+            self.assertNotContains(response, 'auth-form')
+        for route, value in (('/api/auth/mfa/verify', self.codes[0]), ('/api/auth/mfa/email/verify', code)):
+            response = self.post(route, {'code': value})
+            self.assertEqual((response.status_code, response.json()['code']), (403, 'mfa_locked'))
+        self.assertIsNone(EmailCode.objects.get().used_at)
+        self.assertEqual(mfa.remaining_recovery_codes(self.user), 10)
+
+    def test_send_and_verify_still_require_csrf(self):
+        self.login()
+        for route in ('/api/auth/mfa/email/send', '/api/auth/mfa/email/verify', '/api/auth/mfa/verify'):
+            response = self.client.post(route, {'code': self.codes[0]}, format='json')
+            self.assertEqual((response.status_code, response.json()['code']), (403, 'csrf_failed'))
+        self.assertFalse(EmailCode.objects.exists())
+        self.assertEqual(mfa.remaining_recovery_codes(self.user), 10)

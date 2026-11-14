@@ -15,7 +15,7 @@ const password={username:'synthetic',password:'PASSWORD-CANARY'};
 
 test('mount/controller creation makes no authentication requests',()=>{
   const f=fixture();assert.equal(f.calls.length,0);assert.equal(f.states.at(-1).phase,'ready');
-  assert.throws(()=>fixture('recovery'),/Unsupported/);
+  assert.throws(()=>fixture('passkey'),/Unsupported/);
 });
 test('password action uses exact existing API then checks server state regardless of JSON claims',async()=>{
   for(const data of [{}, {mfa_required:true}, {mfa_enrollment_required:true}, {verified:true,workspaces:[{name:'PRIVATE-CANARY'}]}]){
@@ -25,7 +25,7 @@ test('password action uses exact existing API then checks server state regardles
     assert.equal(JSON.stringify(f.states).includes('PRIVATE-CANARY'),false);assert.equal(JSON.stringify(f.states).includes('PASSWORD-CANARY'),false);
   }
 });
-test('TOTP entry is a trimmed single six-digit field; recovery codes are not a native action',async()=>{
+test('TOTP entry remains a trimmed single six-digit field',async()=>{
   const f=fixture('totp');await f.controller.submit({code:' 123456 '});
   assert.deepEqual(f.calls[0],{path:'/api/auth/mfa/verify',options:{method:'POST',body:{code:'123456'}}});
   const bad=fixture('totp');for(const code of ['12345','abcdef','recovery-code','12 3456'])await bad.controller.submit({code});
@@ -90,13 +90,15 @@ test('unexpected resolved status cannot be mistaken for API success',async()=>{
   assert.equal(f.states.at(-1).phase,'blocked');assert.deepEqual(f.paths,[]);
 });
 
-function domFixture(){
+function domFixture(action='password'){
   const handlers={},events={},ids={};
   const el=(id,extra={})=>ids[id]={textContent:'',hidden:true,disabled:true,value:'',type:'text',name:id,
     attrs:{},dataset:{},setAttribute(k,v){this.attrs[k]=v;},addEventListener(k,v){(handlers[id]??={})[k]=v;},...extra};
-  el('auth-form',{dataset:{authAction:'password'},querySelectorAll(){return [ids.username,ids.password];}});
+  el('auth-form',{dataset:{authAction:action},querySelectorAll(){return action==='password'?[ids.username,ids.password]:[ids.code];}});
   for(const id of ['auth-fields','auth-status','auth-error','auth-error-meta','auth-recheck','auth-cancel','password-toggle','username','password'])el(id);
   ids.password.type='password';
+  if(action!=='password')el('code');
+  if(action==='email'){el('email-send-form');el('email-send');}
   const pending=deferred(),calls=[],paths=[];
   const env={document:{hidden:false,getElementById:id=>ids[id],addEventListener:(k,v)=>{events[k]=v;}},
     location:{replace:p=>paths.push(p)},addEventListener:(k,v)=>{events[k]=v;},
@@ -130,4 +132,70 @@ test('read-only guidance pages re-evaluate BFCache state without constructing an
   mount({document:{getElementById:()=>null},addEventListener:(k,v)=>{events[k]=v;},location:{replace:p=>paths.push(p)}});
   events.pageshow({persisted:false});assert.deepEqual(paths,[]);
   events.pageshow({persisted:true});assert.deepEqual(paths,['/auth/continue/']);
+});
+
+test('recovery passes saved text unchanged to the authority without local format policy',async()=>{
+  for(const code of ['saved-code-with-hyphens','  pasted code  ','x','a'.repeat(80),'保存したコード']){
+    const f=fixture('recovery',async()=>{throw {status:400,code:'validation_error',kind:'http'};});
+    await f.controller.submit({code});assert.deepEqual(f.calls[0],{path:'/api/auth/mfa/verify',options:{method:'POST',body:{code}}});
+    assert.deepEqual(f.paths,[]);assert.equal(f.states.at(-1).code,'validation_error');
+  }
+});
+test('recovery completion uses fixed server recheck and never publishes the submitted code',async()=>{
+  const f=fixture('recovery');await f.controller.submit({code:'RECOVERY-CANARY'});
+  assert.deepEqual(f.paths,['/auth/continue/']);assert.equal(JSON.stringify(f.states).includes('RECOVERY-CANARY'),false);
+  const bad=fixture('recovery',async()=>{throw {status:401,code:'mfa_invalid_code',kind:'http'};});
+  await bad.controller.submit({code:'used-code'});assert.match(bad.states.at(-1).message,/saved, unused/);
+});
+test('email sending requires explicit action and sends no destination or provenance fields',async()=>{
+  const f=fixture('email');assert.equal(f.calls.length,0);
+  await f.controller.sendEmail({address:'attacker@example.test',primary_method:'password'});
+  assert.deepEqual(f.calls,[{path:'/api/auth/mfa/email/send',options:{method:'POST',body:{}}}]);
+  assert.equal(f.states.at(-1).phase,'sent');assert.deepEqual(f.paths,[]);
+  const reload=fixture('email');assert.equal(reload.calls.length,0);
+});
+test('existing emailed code can be verified without an automatic send',async()=>{
+  const f=fixture('email');await f.controller.submit({code:'EMAIL-CANARY',address:'arbitrary',primary_method:'password'});
+  assert.deepEqual(f.calls,[{path:'/api/auth/mfa/email/verify',options:{method:'POST',body:{code:'EMAIL-CANARY'}}}]);
+  assert.deepEqual(f.paths,['/auth/continue/']);assert.equal(JSON.stringify(f.states).includes('EMAIL-CANARY'),false);
+});
+test('email send and verification share one duplicate-submission guard',async()=>{
+  const pending=deferred(),f=fixture('email',()=>pending.promise);
+  const first=f.controller.sendEmail();await f.controller.sendEmail();await f.controller.submit({code:'123456'});
+  assert.equal(f.calls.length,1);pending.resolve({status:200});await first;
+  await f.controller.submit({code:'123456'});assert.equal(f.calls.length,2);assert.equal(f.calls[1].path,'/api/auth/mfa/email/verify');
+});
+test('resend denial preserves Retry-After and allows deliberate verification of an existing code',async()=>{
+  const f=fixture('email',async path=>{if(path.endsWith('/send'))throw {code:'email_code_wait',status:429,retryAfter:'45',kind:'throttled'};return {status:200};});
+  await f.controller.sendEmail();assert.equal(f.states.at(-1).code,'email_code_wait');assert.equal(f.states.at(-1).retryAfter,'45');
+  assert.equal(f.calls.length,1);await f.controller.submit({code:'123456'});assert.deepEqual(f.paths,['/auth/continue/']);
+});
+test('ineligible email-method response blocks both actions without inventing eligibility',async()=>{
+  const f=fixture('email',async()=>{throw {code:'mfa_method_not_allowed',status:403,kind:'authorization'};});
+  await f.controller.submit({code:'123456'});await f.controller.sendEmail();await f.controller.submit({code:'123456'});
+  assert.equal(f.calls.length,1);assert.equal(f.states.at(-1).phase,'blocked');assert.deepEqual(f.paths,[]);
+});
+test('interrupted send outcome is uncertain, never automatically resent and stale success is ignored',async()=>{
+  const late=deferred(),f=fixture('email',()=>late.promise);const first=f.controller.sendEmail();await f.controller.stop();
+  late.resolve({status:200});await first;await f.controller.sendEmail();assert.equal(f.calls.length,1);
+  assert.equal(f.states.at(-1).phase,'blocked');assert.match(f.states.at(-1).message,/may already have reached/);
+});
+test('expired emailed-code errors remain stable and clear code without a send or invented countdown',async()=>{
+  const f=fixture('email',async()=>{throw {code:'email_code_invalid',status:401,kind:'http'};});
+  await f.controller.submit({code:'expired'});assert.equal(f.states.at(-1).code,'email_code_invalid');
+  assert.equal(f.states.at(-1).retryAfter,null);assert.equal(f.calls.length,1);assert.ok(f.clears>0);
+});
+test('email DOM enables explicit send and verify together, and disables both while busy',async()=>{
+  const f=domFixture('email');mount(f.env);assert.equal(f.calls.length,0);assert.equal(f.ids['email-send'].disabled,false);
+  f.ids.code.value='EMAIL-CANARY';f.handlers['email-send-form'].submit({preventDefault(){}});
+  assert.equal(f.ids.code.value,'');assert.equal(f.ids['auth-fields'].disabled,true);assert.equal(f.ids['email-send'].disabled,true);
+  f.pending.reject({code:'email_code_wait',status:429,retryAfter:'45',kind:'throttled'});await new Promise(r=>setImmediate(r));
+  assert.equal(f.ids.code.attrs['aria-invalid'],'false');assert.equal(f.ids['auth-error'].dataset.code,'email_code_wait');
+  assert.match(f.ids['auth-error-meta'].textContent,/45 seconds/);assert.equal(f.ids['email-send'].disabled,false);
+});
+test('recovery and emailed forms clear secrets on BFCache/page departure without replay',()=>{
+  for(const action of ['recovery','email']){
+    const f=domFixture(action);mount(f.env);f.ids.code.value='CODE-CANARY';f.events.pageshow({persisted:true});
+    assert.equal(f.ids.code.value,'');assert.equal(f.calls.length,0);assert.deepEqual(f.paths,['/auth/continue/']);
+  }
 });

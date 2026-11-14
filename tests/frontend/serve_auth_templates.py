@@ -2,6 +2,8 @@
 import argparse
 import json
 import os
+import re
+from datetime import timedelta
 from pathlib import Path
 import signal
 from socketserver import ThreadingMixIn
@@ -34,6 +36,9 @@ def main():
         settings.EMAIL_SIGNUP_OPEN = False
         settings.AUTH_THROTTLE_RATES = {}
         settings.MAILERS = {'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}}
+        settings.MFA_EMAIL_CODES_ENABLED = True
+        settings.MFA_EMAIL_FROM = 'no-reply@example.test'
+        settings.EMAIL_SIGNIN_ENABLED = True  # Fixture-only API transition coverage; no native primary-email page.
         settings.SESSION_COOKIE_NAME = 'jth_auth021_gateway' if args.gateway else 'jth_auth021_ordinary'
         settings.CSRF_COOKIE_NAME = 'jth_auth021_csrf_gateway' if args.gateway else 'jth_auth021_csrf'
         settings.SESSION_COOKIE_SECURE = False
@@ -41,6 +46,7 @@ def main():
         import django
         django.setup()
         from django.core.management import call_command
+        from django.core import mail
         from django.core.wsgi import get_wsgi_application
         from django.http import HttpResponse, JsonResponse
         from django.urls import include, path
@@ -48,13 +54,14 @@ def main():
         from django.contrib.staticfiles.views import serve
         from django.utils import timezone
         from accounts import mfa, totp
-        from accounts.models import User, Workspace, MfaDevice
+        from accounts.models import User, Workspace, MfaDevice, EmailCode
         from applications.models import Application
         call_command('migrate', verbosity=0)
         user = User.objects.create_user('native-demo', password='disposable-auth-password', email='synthetic@example.test')
         secret, _ = mfa.begin_enrollment(user)
         past = time.time() - 90
-        mfa.confirm_enrollment(user, totp.totp_at(secret, past), now=past)
+        recovery_codes = mfa.confirm_enrollment(user, totp.totp_at(secret, past), now=past)
+        MfaDevice.objects.filter(user=user).update(email_codes_address='confirmed@example.test')
         workspace = Workspace.objects.create(owner=user, name='Synthetic native workspace')
         Application.objects.create(workspace=workspace, section='applications', company='SYNTHETIC AUTH PIPELINE', role_label='Test role')
         plain = User.objects.create_user('native-setup', password='disposable-auth-password')
@@ -62,7 +69,7 @@ def main():
 
         def info(request):
             return JsonResponse({'user': user.username, 'setup_user': plain.username, 'workspace': workspace.pk,
-                                 'password': 'disposable-auth-password'})
+                                 'password': 'disposable-auth-password', 'primary_email': user.email})
 
         @csrf_exempt
         def control(request):
@@ -75,16 +82,36 @@ def main():
                     request.session['mfa_pending'] = {**pending, 'ts': int(time.time()) - 301}
             if body.get('locked'):
                 MfaDevice.objects.filter(user=user).update(locked_at=timezone.now())
+            if body.get('expire_email'):
+                EmailCode.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
+            if body.get('age_email'):
+                EmailCode.objects.update(created_at=timezone.now() - timedelta(minutes=2))
             return HttpResponse(status=204)
 
         @csrf_exempt
         def code(request):
             if request.method != 'POST':
                 return HttpResponse(status=405)
-            return JsonResponse({'code': totp.totp_at(secret, time.time())})
+            body = json.loads(request.body or '{}')
+            if body.get('kind') == 'recovery':
+                value = recovery_codes[0]
+            elif body.get('kind') == 'email':
+                value = re.search(r'code is (\d{6})', mail.outbox[-1].body).group(1)
+            else:
+                value = totp.totp_at(secret, time.time())
+            return JsonResponse({'code': value})
+
+        def stats(request):
+            latest = EmailCode.objects.filter(device__user=user).order_by('-pk').first()
+            return JsonResponse({'mail_count': len(getattr(mail, 'outbox', [])), 'email_codes': EmailCode.objects.count(),
+                                 'latest_to': mail.outbox[-1].to if getattr(mail, 'outbox', []) else [],
+                                 'code_used': latest.used_at is not None if latest else False,
+                                 'code_attempts': latest.attempts if latest else 0,
+                                 'failed_attempts': MfaDevice.objects.get(user=user).failed_attempts})
 
         global urlpatterns
         urlpatterns = [path('__fixture/info/', info), path('__fixture/control/', control), path('__fixture/code/', code),
+                       path('__fixture/stats/', stats),
                        path('static/<path:path>', serve), path('', include('config.urls'))]
 
         class Server(ThreadingMixIn, WSGIServer):

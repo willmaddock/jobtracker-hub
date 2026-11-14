@@ -182,7 +182,7 @@ def main():
             check('Existing middleware admits Pipeline only after actual TOTP completion', "document.body.innerText.includes('SYNTHETIC AUTH PIPELINE')", browser)
             check('Verified direct sign-in navigation returns to existing application', "fetch('/auth/sign-in/').then(r=>new URL(r.url).pathname.startsWith('/app/w/'))", browser)
             browser.navigate(origin + '/auth/help/')
-            check('Help has no invented reset or unsupported native factor routes', r"![...document.links].some(a=>/password\/reset|auth\/existing|auth\/recovery|auth\/passkey/.test(a.pathname))", browser)
+            check('Help has no invented reset or unsupported native factor routes', r"![...document.links].some(a=>/password\/reset|auth\/existing|auth\/passkey/.test(a.pathname))", browser)
             browser.evaluate('history.back()')
             browser.wait("location.pathname.startsWith('/app/w/')")
             check('Browser Back retains server-authorized application state', "document.body.innerText.includes('SYNTHETIC AUTH PIPELINE')", browser)
@@ -233,10 +233,139 @@ def main():
             delayed.click('#auth-recheck a')
             delayed.wait("location.pathname==='/auth/verify/' && !!document.getElementById('code')")
             check('Explicit state recheck observes accepted primary without replaying it', "document.getElementById('password')===null && document.getElementById('code').value===''", delayed)
+
+            alt = tab(origin + '/auth/verify/')
+            check('Password-primary offers supported recovery and emailed alternatives',
+                  "[...document.links].some(a=>a.pathname==='/auth/recovery/') && [...document.links].some(a=>a.pathname==='/auth/verify/email/')", alt)
+
+            def go(path):
+                alt.navigate(origin + path)
+                alt.wait("document.getElementById('auth-fields').disabled===false")
+
+            def synthetic_code(kind):
+                return alt.evaluate("fetch('/__fixture/code/',{method:'POST',body:JSON.stringify({kind:" + json.dumps(kind) + "})}).then(r=>r.json()).then(x=>x.code)")
+
+            def control(values):
+                alt.evaluate("fetch('/__fixture/control/',{method:'POST',body:JSON.stringify(" + json.dumps(values) + ")})")
+
+            def sign_out_and_in():
+                alt.navigate(origin + '/auth/help/')
+                alt.evaluate("window.JTHAuthClient.createClient().request('/api/auth/logout',{method:'POST'})")
+                go('/auth/sign-in/')
+                fill(alt, {'username': info['user'], 'password': info['password']})
+                submit(alt)
+                alt.wait("location.pathname==='/auth/verify/' && !!document.getElementById('code')")
+
+            def alternative_screens(name):
+                viewport(alt, 1440)
+                for mode in ('light', 'dark'):
+                    theme(alt, mode)
+                    contrast_data[name + '-' + mode] = contrast(alt)
+                    screenshot(alt, 'desktop-' + name + '-' + mode)
+                viewport(alt, 390, 844)
+                for mode in ('light', 'dark'):
+                    theme(alt, mode)
+                    check(name + ' 390px ' + mode + ' has no horizontal overflow', 'document.documentElement.scrollWidth<=innerWidth', alt)
+                    screenshot(alt, 'mobile-' + name + '-' + mode)
+                viewport(alt, 320, 844)
+                theme(alt, 'light')
+                check(name + ' 320px has no horizontal overflow', 'document.documentElement.scrollWidth<=innerWidth', alt)
+                screenshot(alt, 'narrow-' + name)
+
+            go('/auth/recovery/')
+            alternative_screens('recovery')
+            alt.evaluate("document.getElementById('code').focus()")
+            alt.key('Tab')
+            check('Recovery keyboard reaches the verify button with visible focus',
+                  "document.activeElement.id==='auth-submit' && getComputedStyle(document.activeElement).outlineStyle!=='none'", alt)
+            check('Recovery has no local code-format policy or regeneration action',
+                  "!document.getElementById('code').hasAttribute('pattern') && !document.getElementById('code').hasAttribute('maxlength') && ![...document.querySelectorAll('button')].some(b=>/regenerat|show.*codes/i.test(b.textContent))", alt)
+            fill(alt, {'code': 'not-a-saved-code'})
+            submit(alt)
+            alt.wait("document.querySelector('#auth-error').dataset.code==='mfa_invalid_code'")
+            screenshot(alt, 'invalid-recovery')
+            contrast_data['recovery-error-light'] = contrast(alt)
+            theme(alt, 'dark')
+            contrast_data['recovery-error-dark'] = contrast(alt)
+            theme(alt, 'light')
+            recovery = synthetic_code('recovery')
+            fill(alt, {'code': recovery})
+            submit(alt)
+            alt.wait("location.pathname.startsWith('/app/w/')")
+            check('Saved recovery code completes actual authentication into Pipeline', "document.body.innerText.includes('SYNTHETIC AUTH PIPELINE')", alt)
+            sign_out_and_in()
+            go('/auth/recovery/')
+            fill(alt, {'code': recovery})
+            submit(alt)
+            alt.wait("document.querySelector('#auth-error').dataset.code==='mfa_invalid_code'")
+            check('Consumed recovery code cannot be replayed', "document.getElementById('code').value==='' && !document.getElementById('auth-fields').disabled", alt)
+
+            go('/auth/verify/email/')
+            alternative_screens('email-mfa')
+            check('Email page and theme/view navigation never send a code automatically',
+                  "fetch('/__fixture/stats/').then(r=>r.json()).then(x=>x.mail_count===0&&x.email_codes===0)", alt)
+            check('Email destination is not client-editable and controls have associated feedback',
+                  "!document.querySelector('input[type=email],input[name=email],input[name=address]') && document.getElementById('code').getAttribute('aria-describedby').includes('auth-error')", alt)
+            alt.evaluate("document.getElementById('email-send').focus()")
+            alt.key('Tab')
+            check('Keyboard moves from send action to code field with visible focus', "document.activeElement.id==='code' && getComputedStyle(document.activeElement).outlineStyle!=='none'", alt)
+            alt.click('#email-send')
+            alt.wait("document.getElementById('auth-status').textContent.includes('confirmed email address')")
+            check('Explicit request delivers only to pinned confirmed destination', "fetch('/__fixture/stats/').then(r=>r.json()).then(x=>x.mail_count===1&&x.latest_to[0]==='confirmed@example.test')", alt)
+            screenshot(alt, 'email-mfa-requested')
+            alt.click('#email-send')
+            alt.wait("document.getElementById('auth-error').dataset.code==='email_code_wait'")
+            check('Resend respects server Retry-After while existing-code entry remains enabled',
+                  "!!document.getElementById('auth-error-meta').dataset.retryAfter && !document.getElementById('auth-fields').disabled && document.getElementById('code').getAttribute('aria-invalid')==='false'", alt)
+            screenshot(alt, 'email-mfa-resend-limit')
+            emailed = synthetic_code('email')
+            control({'expire_email': True})
+            fill(alt, {'code': emailed})
+            submit(alt)
+            alt.wait("document.getElementById('auth-error').dataset.code==='email_code_invalid'")
+            screenshot(alt, 'expired-email-code')
+            contrast_data['email-error-light'] = contrast(alt)
+            theme(alt, 'dark')
+            contrast_data['email-error-dark'] = contrast(alt)
+            theme(alt, 'light')
+            check('Expired email rejection never automatically requests another code', "fetch('/__fixture/stats/').then(r=>r.json()).then(x=>x.mail_count===1)", alt)
+            control({'age_email': True})
+            alt.click('#email-send')
+            alt.wait("document.getElementById('auth-status').textContent.includes('confirmed email address')")
+            fill(alt, {'code': synthetic_code('email')})
+            submit(alt)
+            alt.wait("location.pathname.startsWith('/app/w/')")
+            check('Eligible emailed MFA completes actual authentication into Pipeline', "document.body.innerText.includes('SYNTHETIC AUTH PIPELINE')", alt)
+
+            sign_out_and_in()
+            go('/auth/verify/email/')
+            control({'age_email': True})
+            alt.click('#email-send')
+            alt.wait("document.getElementById('auth-status').textContent.includes('confirmed email address')")
+            old_email = synthetic_code('email')
+            alt.evaluate("window.JTHAuthClient.createClient().request('/api/auth/email/start',{method:'POST',body:{email:" + json.dumps(info['primary_email']) + "}})")
+            primary_code = synthetic_code('email')
+            alt.evaluate("window.JTHAuthClient.createClient().request('/api/auth/email/verify',{method:'POST',body:{email:" + json.dumps(info['primary_email']) + ",code:" + json.dumps(primary_code) + "}})")
+            fill(alt, {'code': old_email})
+            submit(alt)
+            alt.wait("document.getElementById('auth-error').dataset.code==='mfa_method_not_allowed'")
+            check('Stale emailed page cannot verify a prior code after email-primary transition',
+                  "document.getElementById('auth-fields').disabled && document.getElementById('email-send').disabled && document.getElementById('code').value==='';", alt)
+            check('Disallowed verification neither consumes the issued code nor charges failures',
+                  "fetch('/__fixture/stats/').then(r=>r.json()).then(x=>!x.code_used&&x.code_attempts===0&&x.failed_attempts===0)", alt)
+            alt.navigate(origin + '/auth/verify/')
+            check('Email-primary hides emailed second factor while preserving recovery',
+                  "![...document.links].some(a=>a.pathname==='/auth/verify/email/') && [...document.links].some(a=>a.pathname==='/auth/recovery/')", alt)
+            alt.navigate(origin + '/auth/verify/email/')
+            check('Unavailable emailed method is guidance without request or verification controls',
+                  "document.body.innerText.includes('Verification is unavailable') && !document.getElementById('auth-form') && !document.getElementById('email-send-form')", alt)
+            viewport(alt, 1440)
+            screenshot(alt, 'email-mfa-unavailable')
+            contrast_data['email-unavailable'] = contrast(alt)
             gateway_origin, _ = fixture(gateway=True)
             # Empty 404 main-frame replies may be replaced by Chrome's error page.
             # Observe the real refusal over same-origin fetch from a public fixture.
-            check('Gateway native authentication pages refuse access without context bootstrap', 'Promise.all(' + json.dumps(['/auth/sign-in/', '/auth/continue/', '/auth/verify/', '/auth/help/', '/auth/enrollment-required/']) + '.map(p=>fetch(' + json.dumps(gateway_origin) + "+p).then(r=>r.status))).then(x=>x.every(s=>s===404))", tab(gateway_origin + '/__fixture/info/'))
+            check('Gateway native authentication pages refuse access without context bootstrap', 'Promise.all(' + json.dumps(['/auth/sign-in/', '/auth/continue/', '/auth/verify/', '/auth/help/', '/auth/enrollment-required/', '/auth/recovery/', '/auth/verify/email/']) + '.map(p=>fetch(' + json.dumps(gateway_origin) + "+p).then(r=>r.status))).then(x=>x.every(s=>s===404))", tab(gateway_origin + '/__fixture/info/'))
             check('No uncaught JavaScript errors in native auth tabs', json.dumps(not any(b.exceptions for b in browsers)), browser)
             (artifacts / 'contrast.json').write_text(json.dumps(contrast_data, indent=2))
             (artifacts / 'results.json').write_text(json.dumps(results, indent=2))

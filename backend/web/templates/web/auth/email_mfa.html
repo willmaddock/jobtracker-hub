@@ -1,0 +1,28 @@
+{% extends 'web/auth/base.html' %}
+{% block title %}Emailed verification{% endblock %}
+{% block content %}
+<p class="card-kicker">Two-step verification</p>
+<h1>Check your email</h1>
+<p class="lead" id="code-hint">Request a code at the address previously confirmed for your account's emailed verification. This does not change that address.</p>
+{% include 'web/auth/includes/feedback.html' %}
+<form id="email-send-form" method="post" action="/api/auth/mfa/email/send" aria-label="Request an emailed verification code">
+  <button id="email-send" class="secondary" type="submit" disabled>Send or resend a code</button>
+</form>
+<div class="field"><p class="fineprint">A code is sent only when you request one. If you already have a code for this attempt, enter it below.</p></div>
+<form id="auth-form" data-auth-action="email" method="post" action="/api/auth/mfa/email/verify">
+  <fieldset id="auth-fields" disabled>
+    <legend class="sr-only">Emailed-code verification</legend>
+    <div class="field"><label for="code">Emailed verification code</label>
+      <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required aria-describedby="code-hint auth-error auth-error-meta">
+    </div>
+    <button id="auth-submit" class="primary" type="submit">Verify emailed code <span aria-hidden="true">→</span></button>
+  </fieldset>
+  <button id="auth-cancel" class="text-button" type="button" hidden>Stop waiting</button>
+</form>
+<nav class="form-bottom" aria-label="Other verification methods">
+{% if can_totp %}<a href="{% url 'auth:verify' %}">Use your authenticator</a>{% endif %}
+{% if can_recovery %}<a href="{% url 'auth:recovery' %}">Use a saved recovery code</a>{% endif %}
+<a href="{% url 'auth:help' %}">Sign-in help</a>
+</nav>
+<p class="fineprint">The server controls expiry, resend limits and verification lockouts. Leaving this page or stopping a request does not undo a code already sent.</p>
+{% endblock %}

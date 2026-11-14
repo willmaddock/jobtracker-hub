@@ -48,6 +48,11 @@ def destination(state):
     return 'auth:sign-in'
 
 
+def methods(state):
+    return {'can_totp': 'totp' in state.factors, 'can_recovery': 'recovery' in state.factors,
+            'can_email': 'email' in state.factors}
+
+
 @ordinary_page
 def sign_in(request):
     state = presentation(request)
@@ -66,7 +71,27 @@ def verify(request):
     state = presentation(request)
     if state.state not in ('pending_mfa', 'verification_required') or 'totp' not in state.factors:
         return redirect(destination(state))
-    return render(request, 'web/auth/verify.html')
+    return render(request, 'web/auth/verify.html', methods(state))
+
+
+def alternative(request, factor, template):
+    state = presentation(request)
+    if state.state not in ('pending_mfa', 'verification_required'):
+        return redirect(destination(state))
+    context = methods(state)
+    if factor not in state.factors:
+        return render(request, 'web/auth/help.html', {**context, 'unavailable': True})
+    return render(request, template, context)
+
+
+@ordinary_page
+def recovery(request):
+    return alternative(request, 'recovery', 'web/auth/recovery.html')
+
+
+@ordinary_page
+def email_mfa(request):
+    return alternative(request, 'email', 'web/auth/email_mfa.html')
 
 
 @ordinary_page
@@ -80,5 +105,5 @@ def enrollment_required(request):
 @ordinary_page
 def help_page(request):
     state = presentation(request)
-    return render(request, 'web/auth/help.html', {'unavailable': state.state in ('pending_mfa', 'verification_required')
+    return render(request, 'web/auth/help.html', {**methods(state), 'unavailable': state.state in ('pending_mfa', 'verification_required')
                                                 and 'totp' not in state.factors})

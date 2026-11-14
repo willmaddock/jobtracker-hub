@@ -7,6 +7,8 @@ urlpatterns = [
     path('sign-in/', auth_views.sign_in, name='sign-in'),
     path('continue/', auth_views.continue_auth, name='continue'),
     path('verify/', auth_views.verify, name='verify'),
+    path('recovery/', auth_views.recovery, name='recovery'),
+    path('verify/email/', auth_views.email_mfa, name='email-mfa'),
     path('help/', auth_views.help_page, name='help'),
     path('enrollment-required/', auth_views.enrollment_required, name='enrollment-required'),
 ]

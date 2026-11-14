@@ -1,5 +1,81 @@
 # Django migration: current status
 
+## AUTH-02.2 — native recovery and emailed-MFA alternatives — 2026-11-14
+
+Implemented, uncommitted and awaiting review on `feature/django-templates-uiux` from
+`adb2404433cd7a026c02be21e8a412fef56fcb21`. All previous UI, AUTH and SEC-AUTH checkpoints
+remain committed ancestors. Django templates remain the hosted-product interface;
+React/FastAPI remains the functional reference and fallback. Later checkpoints remain
+unauthorized; historical sections below are implementation records, not new authorization.
+
+New GET/HEAD-only routes are `auth:recovery` (`/auth/recovery/`) and `auth:email-mfa`
+(`/auth/verify/email/`). Both reuse ordinary-only early gateway refusal, no-store responses
+and the existing read-only presentation projection. Only currently eligible methods are
+linked from verification/help pages. Direct unavailable-method navigation shows generic
+guidance without a form; invalid/expired/cross-account state receives restart guidance;
+fully verified presentation returns through the existing application destination.
+GET, reload, theme changes and navigation do not issue codes or renew pending attempts.
+
+Saved recovery text goes unchanged through `JTHAuthClient` to `/api/auth/mfa/verify`;
+format, normalization, single use, replay, lockout and failure accounting remain server-owned.
+No recovery codes are regenerated or displayed. Emailed MFA has separate explicit request
+and verification actions at the existing send/verify APIs. Send bodies contain no destination
+or primary-method fields; the confirmed pinned destination remains authoritative. A code
+already issued for the attempt can be verified without sending another one.
+
+The shared controller prevents send/verify overlap, clears sensitive inputs and preserves
+stable errors/Retry-After without invented attempt counts or countdowns. Resend rejection
+does not falsely mark the entered code invalid or disable verification of an existing code.
+Disallowed-method and uncertain outcomes require explicit server-state recheck, with no
+automatic retry or cancellation/rollback guarantee. Successful factor verification always
+returns through `/auth/continue/`; browser code never grants authentication or application access.
+SEC-AUTH-01 independently guards both emailed-MFA endpoints, including stale pages after
+email-primary transitions. SEC-AUTH-02 continues to withhold restricted workspace metadata.
+
+Fresh verification used disposable SQLite databases/media, synthetic accounts and codes,
+in-memory email and temporary Chrome profiles; no real tracker data, SMTP or private backends:
+
+- Focused authentication-page suite: **25 passed**, including **11 new alternative tests**.
+  Broader native-page/state/account/MFA/SEC-AUTH regression run: **204 passed**, no skips.
+  Focused runs used temporary test-only fast password hashing; complete suites used
+  repository isolated settings with their normal password hashers.
+- Complete ordinary Django (including complete accounts/web suites): **1,670 run,
+  1,657 passed, 13 PostgreSQL-only skips**.
+- Complete gateway Django: **119 run, 117 passed, two PostgreSQL-only skips**.
+- Updated native Chromium harness: **89 passed**, including original password/TOTP/Pipeline
+  behavior, saved-code success/replay, explicit pinned-address mail delivery, no automatic
+  sending, resend/expiry feedback, actual emailed-MFA completion and a stale emailed page
+  rejected after primary-email authentication without consuming its code or charging failures.
+- Existing template Chromium: **145 passed**; gateway Chromium security: **83 passed**,
+  preserving original React authentication, context/lineage and DOCX checks.
+- All frontend JavaScript regressions: **173 passed**, including **28 controller tests**
+  (11 new) for alternatives, shared duplicate guards, uncertainty, stale replies and BFCache.
+- Light/Dark desktop and 390px/320px captures have no horizontal overflow. Keyboard order,
+  visible focus, feedback association and live status are checked. Sampled normal-text
+  contrast is at least **5.51:1**; new error samples are at least **5.83:1** in Light and
+  **6.70:1** in Dark. Full-resolution synthetic request/entry/error/expiry/unavailable
+  screenshots were captured with code/password fields verified empty and visually inspected.
+- Repository-wide Ruff and combined tracked/untracked whitespace checks: **passed**.
+
+Regression coverage preserves recovery-code consumption/replay/account lockout, email-primary
+and missing/legacy/unknown provenance rejection at both APIs, prior-code rejection after
+method changes, pinned delivery, resend throttles, expiry, account switching, CSRF, failure
+accounting, restricted metadata and verified ownership. The fixture enables existing primary
+email APIs only to reproduce method transitions; no native primary-email page is introduced.
+
+Limits: no fresh Safari/Firefox, real 200% zoom or manual assistive-technology acceptance.
+BFCache restoration is simulated; actual browser Back remains covered. PostgreSQL concurrency,
+real SMTP/shared-cache throttling, physical WebAuthn and production deployment remain
+unverified. Recovery-code issuance, native enrollment, primary-email/passkey pages and
+account-security management remain deferred. Cancellation cannot undo an accepted operation.
+
+Exactly the 12 authorized files changed: two new templates and ten existing presentation,
+test and status files. The shared base/feedback/CSS/theme/transport, root `/`, `LOGIN_URL`,
+authentication API implementations/policies, SEC-AUTH-01/02, gateway production/protocols,
+Pipeline/account UI, DOCX protections, models/migrations, dependencies and CI are unchanged.
+Both protected branch refs are unchanged. No staging, commit, push, merge, rebase, branch
+switch, later checkpoint or separate tracker-context safeguard is included.
+
 ## AUTH-02.1 — native ordinary-Django password/TOTP slice — 2026-11-14
 
 Implemented, uncommitted and awaiting review on `feature/django-templates-uiux` from

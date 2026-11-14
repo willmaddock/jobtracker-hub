@@ -10,7 +10,12 @@
 <p class="fineprint">Complete setup and save the recovery codes delivered there. Then return to <a href="{% url 'auth:continue' %}">check sign-in state</a>.</p>
 {% else %}
 <p class="lead">Use the sign-in options already available for your account.</p>
-{% if unavailable %}<p class="feedback notice">An authenticator submission is not currently available for this attempt. The existing interface can show eligible alternatives or the server's account guidance.</p>{% endif %}
+{% if unavailable %}<p class="feedback notice">This verification method is not available for the current sign-in. Check the available methods or your account administrator's guidance. Changing methods does not bypass an account-wide verification lockout.</p>{% endif %}
+{% if can_totp or can_recovery or can_email %}<nav class="form-bottom" aria-label="Available verification methods">
+{% if can_totp %}<a href="{% url 'auth:verify' %}">Use your authenticator</a>{% endif %}
+{% if can_recovery %}<a href="{% url 'auth:recovery' %}">Use a saved recovery code</a>{% endif %}
+{% if can_email %}<a href="{% url 'auth:email-mfa' %}">Use an emailed verification code</a>{% endif %}
+</nav>{% endif %}
 <ol class="help-list">
   <li><strong>Check your credentials.</strong> Use the username and password provided for your account.</li>
   <li><strong>Need another verification method?</strong> The existing interface shows supported options when eligible. Previously saved recovery codes are single use.</li>
