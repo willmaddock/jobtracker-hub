@@ -1,4 +1,4 @@
-"""UI-01 real Chromium checks using temporary users/DB/media/browser profile only.
+"""Template UI real Chromium checks using temporary users/DB/media/browser profile only.
 
 Runs with backend/venv/bin/python, no added packages. Screenshots/results remain
 in a new temporary artifacts directory. All owned processes/data are cleaned up.
@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 import urllib.request
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -243,7 +243,7 @@ def main():
             second_url = origin + f"/app/w/{info['second']}/pipeline/"
             first.navigate(url)
             check("Pipeline and shared landmarks render", "!!document.querySelector('#main-content .split') && !!document.querySelector('[aria-label=Breadcrumb]')", first)
-            check("Only owned workspace links are present", "!document.body.innerText.includes('PRIVATE EXCLUDED') && document.querySelectorAll('#workspace-panel a').length===2", first)
+            check("Only owned workspace links are present", "!document.body.innerText.includes('PRIVATE EXCLUDED') && document.querySelectorAll('#workspace-panel a').length===" + str(info['owned_workspace_count']), first)
             check("Account has one existing sign-out action and no unsupported destinations", "document.querySelectorAll('form[action=\"/app/sign-out/\"]').length===1 && !document.querySelector('a[href*=\"/account/\"]') && !document.body.innerText.includes('Coming soon')", first)
             shot(first, "desktop-light")
             first.evaluate("document.querySelector('#account-trigger').focus()")
@@ -366,6 +366,110 @@ def main():
                 first.wait("document.documentElement.clientWidth===" + str(width))
                 check(f"Responsive layout contains content at {width}px", "document.documentElement.scrollWidth<=innerWidth", first)
             viewport(first, 1440)
+
+            query_url = origin + f"/app/w/{info['query_workspace']}/pipeline/"
+            query_ids = info['query_apps']
+
+            def query_check(name, *, q, statuses, view="list", sort="company", archived="1", selected=None):
+                expected = {"q": q, "status": statuses, "view": view, "sort": sort,
+                            "archived": archived, "selected": str(selected) if selected is not None else None}
+                actual = first.evaluate("(()=>{let p=new URLSearchParams(location.search);return {q:p.get('q')||'',"
+                                        "status:p.getAll('status'),view:p.get('view'),sort:p.get('sort'),"
+                                        "archived:p.get('archived'),selected:p.get('selected')}})()")
+                check(name, json.dumps(actual == expected), first)
+
+            for term in ("&", "+", "#", "%", "München", "東京", info['query_term']):
+                params = {"q": term, "status": ["applied", "interviewing"], "sort": "company",
+                          "archived": "1", "view": "list", "selected": query_ids[1]}
+                first.navigate(query_url + "?" + urlencode(params, doseq=True))
+                check("Literal search renders matching List rows: " + term,
+                      "document.querySelectorAll('.row').length===2 && document.querySelector('#search-input').value===" + json.dumps(term), first)
+                first.click('.tog a:not(.on)')
+                first.wait("document.readyState==='complete' && !!document.querySelector('.kb')")
+                query_check("Special query and repeated filters survive List to Kanban: " + term,
+                            q=term, statuses=params['status'], view="kanban", selected=query_ids[1])
+                ids = first.evaluate("[...document.querySelectorAll('.kc')].map(e=>Number(e.dataset.id)).sort((a,b)=>a-b)")
+                check("List and Kanban contain identical filtered IDs: " + term, json.dumps(ids == sorted(query_ids[:2])), first)
+                first.click('.tog a:not(.on)')
+                first.wait("document.readyState==='complete' && !!document.querySelector('.split')")
+                query_check("Special query and selection survive Kanban to List: " + term,
+                            q=term, statuses=params['status'], selected=query_ids[1])
+
+            # Submit the existing header form, then use real sort/archive controls.
+            first.evaluate("(()=>{let input=document.querySelector('#search-input');input.value='R&D';input.focus()})()")
+            first.key("Enter")
+            first.wait("document.readyState==='complete' && new URLSearchParams(location.search).get('q')==='R&D'")
+            query_check("Header search submission preserves repeated filters and selection",
+                        q="R&D", statuses=["applied", "interviewing"], selected=query_ids[1])
+            first.evaluate("(()=>{let input=document.querySelector('#search-input');input.value=" + json.dumps(info['query_term']) + ";input.focus()})()")
+            first.key("Enter")
+            first.wait("document.readyState==='complete' && new URLSearchParams(location.search).get('q')===" + json.dumps(info['query_term']))
+            query_check("Header search safely submits combined reserved characters and Unicode",
+                        q=info['query_term'], statuses=["applied", "interviewing"], selected=query_ids[1])
+            first.evaluate("(()=>{let s=document.querySelector('#sort-select');s.value='quiet';s.dispatchEvent(new Event('change',{bubbles:true}))})()")
+            first.wait("document.readyState==='complete' && new URLSearchParams(location.search).get('sort')==='quiet'")
+            query_check("Sorting preserves special query, repeated filters, archive and selection",
+                        q=info['query_term'], statuses=["applied", "interviewing"], sort="quiet", selected=query_ids[1])
+            first.click('input[type=checkbox][name=archived]')
+            first.wait("document.readyState==='complete' && !new URLSearchParams(location.search).has('archived')")
+            query_check("Archive checkbox preserves other query state",
+                        q=info['query_term'], statuses=["applied", "interviewing"], sort="quiet", archived=None, selected=query_ids[1])
+            first.click('.chip[aria-label="Add rejected filter"]')
+            first.wait("document.readyState==='complete' && new URLSearchParams(location.search).getAll('status').length===3")
+            check("Archived card remains excluded despite matching status", "document.querySelectorAll('.row').length===2", first)
+            first.click('input[type=checkbox][name=archived]')
+            first.wait("document.readyState==='complete' && document.querySelectorAll('.row').length===3")
+            query_check("Archived inclusion restores matching card and retains repeated filters",
+                        q=info['query_term'], statuses=["applied", "interviewing", "rejected"], sort="quiet", selected=query_ids[1])
+
+            first.click('#account-trigger')
+            first.click('[data-theme-set="light"]')
+            first.key("Escape")
+            shot(first, "ui02-desktop-list")
+            first.click('.tog a:not(.on)')
+            first.wait("document.readyState==='complete' && !!document.querySelector('.kb')")
+            shot(first, "ui02-desktop-kanban")
+            viewport(first, 390, 844)
+            check("Filtered Kanban keeps mobile overflow inside board", "document.documentElement.scrollWidth<=innerWidth", first)
+            shot(first, "ui02-mobile-kanban")
+            first.click(f'.kc[data-id="{query_ids[0]}"] a')
+            first.wait("document.readyState==='complete' && !!document.querySelector('.split')")
+            query_check("Opening a Kanban card preserves filters and selects that application",
+                        q=info['query_term'], statuses=["applied", "interviewing", "rejected"], sort="quiet", selected=query_ids[0])
+            check("Activity label reflects reset reference rather than application date",
+                  "document.querySelector('.row[aria-current]').textContent.includes('0d since activity reset') && document.querySelector('.dg').textContent.includes('Days since activity reset')", first)
+            shot(first, "ui02-mobile-list")
+            viewport(first, 1440)
+
+            for invalid in ("bogus", "-1", "0", "999999999999999999999999", str(info['applications'][0])):
+                first.navigate(query_url + "?" + urlencode({"view": "kanban", "selected": invalid}))
+                check("Invalid or other-workspace selection is removed from generated state: " + invalid,
+                      "!document.querySelector('.search input[name=selected]') && [...document.querySelectorAll('.kc a')].every(a=>new URL(a.href).pathname===location.pathname) && !document.querySelector('.stack')", first)
+                first.click('.tog a:not(.on)')
+                first.wait("document.readyState==='complete' && !!document.querySelector('.split')")
+                check("Invalid selection safely falls back to an available List row: " + invalid,
+                      "!document.body.innerText.includes('Northstar Analytics') && !!document.querySelector('.row[aria-current]')", first)
+            first.navigate(query_url + "?" + urlencode({"q": "No matching query & + # % 東京", "selected": query_ids[0]}))
+            check("Filtered-empty differs from empty workspace and removes unavailable selection",
+                  "!!document.querySelector('[data-empty-state=filtered]') && !document.querySelector('.search input[name=selected]') && !document.body.innerText.includes('No applications yet.')", first)
+            shot(first, "ui02-filtered-empty")
+            first.click('.empty a[href]:last-child')
+            first.wait("document.readyState==='complete' && !!document.querySelector('.split')")
+            check("Clear filters restores available rows without changing workspace",
+                  "document.querySelectorAll('.row').length===3 && !new URLSearchParams(location.search).has('q') && location.pathname===" + json.dumps(urlsplit(query_url).path), first)
+            first.navigate(origin + f"/app/w/{info['empty_workspace']}/pipeline/")
+            check("Empty workspace is honestly distinguished", "!!document.querySelector('[data-empty-state=workspace]') && document.body.innerText.includes('No applications yet.')", first)
+            first.navigate(origin + f"/app/w/{info['archived_workspace']}/pipeline/")
+            check("Archive-only empty state offers existing inclusion filter", "!!document.querySelector('[data-empty-state=archived]') && document.body.innerText.includes('All applications are archived.')", first)
+            first.click('.empty a')
+            first.wait("document.readyState==='complete' && !!document.querySelector('.split')")
+            check("Show archived link reveals existing archived application", "document.body.innerText.includes('Archived fixture company') && new URLSearchParams(location.search).get('archived')==='1'", first)
+            first.navigate(query_url)
+            check("Query navigation leaves original tab/workspace data isolated",
+                  "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.applications.filter(a=>a.workspace===" + str(info['query_workspace']) + ").every(a=>!a.next_action&&!a.manual_status))", first)
+            first.click('#account-trigger')
+            first.click('[data-theme-set="dark"]')
+            first.key("Escape")
 
             first.navigate(url + "?q=Northstar&sort=company")
             check("Existing search and sort still select expected application", "document.querySelectorAll('.row').length===1 && document.querySelector('#search-input').value==='Northstar' && document.querySelector('#sort-select').value==='company'", first)

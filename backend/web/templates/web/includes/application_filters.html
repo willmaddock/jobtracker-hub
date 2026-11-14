@@ -1,0 +1,13 @@
+{% load web_ui %}
+<div class="bar" aria-label="Application filters">
+  <div class="tog"><a class="{% if view == 'list' %}on{% endif %}" href="{% pipeline_query view='list' %}"{% if view == 'list' %} aria-current="page"{% endif %}>List</a><a class="{% if view == 'kanban' %}on{% endif %}" href="{% pipeline_query view='kanban' %}"{% if view == 'kanban' %} aria-current="page"{% endif %}>Kanban (drag cards to move)</a></div>
+  {% for c in chips %}<a class="chip{% if c.on %} on{% endif %}" href="{{ c.href }}" aria-label="{% if c.on %}Remove{% else %}Add{% endif %} {{ c.status }} filter">{{ c.status }}</a>{% endfor %}
+  <form method="get" aria-label="Sort and archive filters">
+    {% pipeline_fields exclude='sort,archived' %}
+    <label class="chk">Sort by
+      <select name="sort" id="sort-select" aria-label="Sort by">{% for key, label in sorts %}<option value="{{ key }}"{% if key == sort %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label class="chk"><input type="checkbox" name="archived" value="1"{% if show_archived %} checked{% endif %} onchange="this.form.submit()"> Show archived</label>
+    <noscript><button class="btn" type="submit">Apply filters</button></noscript>
+  </form>
+  {% if filters_active %}<a class="btn" href="{{ clear_filters_href }}">Clear filters</a>{% endif %}
+</div>

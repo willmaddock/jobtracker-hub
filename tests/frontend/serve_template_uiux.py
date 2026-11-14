@@ -1,4 +1,4 @@
-"""Loopback-only UI-01 fixture. No .env, existing DB, tracker or gateway process.
+"""Loopback-only template UI fixture. No .env, existing DB, tracker or gateway process.
 
 All users, sessions, database and media are disposable. The fixture's extra URLs
 exist only in this test process; product routes/views are included unchanged.
@@ -87,6 +87,24 @@ def main():
                                    role_label="Independent role", status="applied")
         Application.objects.create(workspace=private, section="applications", company="PRIVATE EXCLUDED COMPANY",
                                    role_label="Private role", status="applied")
+        query_workspace = Workspace.objects.create(owner=owner, name="Query & filter regression")
+        empty_workspace = Workspace.objects.create(owner=owner, name="Empty fixture workspace")
+        archived_workspace = Workspace.objects.create(owner=owner, name="Archived fixture workspace")
+        query_term = "R&D + C# 50% München 東京"
+        query_apps = []
+        for index, (role, status) in enumerate((("Data Analyst", "applied"), ("Research Engineer", "interviewing"),
+                                               ("Archived Specialist", "rejected"))):
+            app = Application.objects.create(workspace=query_workspace, section="applications", company=query_term,
+                                             role_label=role, status=status)
+            Override.objects.create(application=app, date_applied_mode="manual",
+                                    date_applied=today-timedelta(days=index+5), archived=index == 2,
+                                    activity_override=today if index == 0 else None)
+            query_apps.append(app)
+        Application.objects.create(workspace=query_workspace, section="applications", company="Plain Company",
+                                   role_label="Unfiltered draft", status="drafted")
+        archived_app = Application.objects.create(workspace=archived_workspace, section="applications",
+                                                  company="Archived fixture company", role_label="Analyst", status="applied")
+        Override.objects.create(application=archived_app, archived=True)
 
         @login_required
         def state(request):
@@ -107,7 +125,11 @@ def main():
 
         def fixture_info(request):
             return JsonResponse({"workspace": workspace.pk, "second": second.pk, "private": private.pk,
-                                 "applications": [a.pk for a in apps], "empty_user": empty.username})
+                                 "applications": [a.pk for a in apps], "empty_user": empty.username,
+                                 "owned_workspace_count": owner.workspaces.count(),
+                                 "query_workspace": query_workspace.pk, "query_apps": [a.pk for a in query_apps],
+                                 "query_term": query_term, "empty_workspace": empty_workspace.pk,
+                                 "archived_workspace": archived_workspace.pk})
 
         # Declared after settings/setup, and exposed only by this loopback fixture.
         globals()["urlpatterns"] = [

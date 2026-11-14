@@ -16,10 +16,10 @@ from applications.derivation import apply_overrides
 from applications.models import Application
 from core.services import load_applications, needs_attention
 
-STATUSES = ["drafted", "applied", "interviewing", "ghosted", "rejected", "unknown"]
+from .query_state import PipelineQuery, SORTS, STATUSES
+
 STATUS_COLORS = {"drafted": "#94A3B8", "applied": "#6D8BF7", "interviewing": "#34D399",
                  "ghosted": "#A78BFA", "rejected": "#F87171", "unknown": "#64748B"}
-SORTS = [("recent", "Recently applied"), ("company", "Company A to Z"), ("quiet", "Longest quiet")]
 
 # (key, label, icon path, ready)
 NAV = [
@@ -66,8 +66,12 @@ def sign_out(request):
     return redirect("/")
 
 
-def _days_label(days):
-    return "" if days is None else f"{days}d since date applied"
+def _activity_labels(row):
+    # Match the existing core read-service precedence; never recalculate dates.
+    reference = "activity reset" if row["activity_override"] else "date applied" if row["date_applied"] else "last activity"
+    days = row["days_since_activity"]
+    row["activity_reference_label"] = reference
+    row["activity_label"] = "" if days is None else f"{days}d since {reference}"
 
 
 def _sort(rows, key):
@@ -90,13 +94,12 @@ def pipeline(request, workspace_id):
     everything = load_applications(queryset)
     attention_count = len(needs_attention(everything))
 
-    q = request.GET.get("q", "").strip()
-    view = "kanban" if request.GET.get("view") == "kanban" else "list"
-    sort = request.GET.get("sort") if request.GET.get("sort") in dict(SORTS) else "recent"
-    show_archived = request.GET.get("archived") == "1"
-    status_filter = [s for s in request.GET.getlist("status") if s in STATUSES]
+    state = PipelineQuery.parse(request.GET)
+    q, view, sort = state.q, state.view, state.sort
+    show_archived, status_filter = state.archived, state.status
 
-    rows = [r for r in everything if show_archived or not r["archived"]]
+    available = [r for r in everything if show_archived or not r["archived"]]
+    rows = available
     if q:
         needle = q.lower()
         rows = [r for r in rows if needle in r["effective_company"].lower() or needle in r["role_label"].lower()]
@@ -104,50 +107,42 @@ def pipeline(request, workspace_id):
     shown = [r for r in rows if not status_filter or r["effective_status"] in status_filter]
     shown = _sort(shown, sort)
 
+    for row in shown:
+        _activity_labels(row)
+    chosen = next((r for r in shown if r["id"] == state.selected), None)
+    if chosen is None and view == "list" and shown:
+        chosen = shown[0]
+    # Never propagate unavailable, filtered-out or foreign IDs in generated state.
+    state = state.updated(selected=chosen["id"] if chosen else None)
     selected = None
-    if view == "list" and shown:
-        try:
-            wanted = int(request.GET.get("selected", ""))
-        except ValueError:
-            wanted = None
-        selected = next((r for r in shown if r["id"] == wanted), shown[0])
-        history = list(Application.objects.get(pk=selected["id"]).status_history.order_by("-changed_at", "-id")[:8])
-        selected = dict(selected, history=history)
+    if view == "list" and chosen:
+        history = list(queryset.get(pk=chosen["id"]).status_history.order_by("-changed_at", "-id")[:8])
+        selected = dict(chosen, history=history)
 
     columns = [{"status": s, "color": STATUS_COLORS[s], "cards": [r for r in shown if r["effective_status"] == s]}
                for s in STATUSES]
 
-    def link(**changes):
-        params = {"view": view, "sort": sort}
-        if q:
-            params["q"] = q
-        if show_archived:
-            params["archived"] = "1"
-        params.update(changes)
-        if params.get("status") is None:
-            params.pop("status", None)
-        qs = []
-        for k, v in params.items():
-            if v in (None, ""):
-                continue
-            for item in (v if isinstance(v, list) else [v]):
-                qs.append(f"{k}={item}")
-        return "?" + "&".join(qs)
-
     for r in shown:
-        r["href"] = link(selected=r["id"], view="list")
+        r["href"] = state.url(selected=r["id"], view="list")
     chips = []
     for s in STATUSES:
-        nxt = [x for x in status_filter if x != s] if s in status_filter else status_filter + [s]
-        chips.append({"status": s, "on": s in status_filter, "href": link(status=nxt or None)})
+        nxt = [x for x in status_filter if x != s] if s in status_filter else [*status_filter, s]
+        # A changed filter may remove the selection; the next page validates it.
+        chips.append({"status": s, "on": s in status_filter, "href": state.url(status=tuple(nxt))})
 
     context = _shell(request, workspace, "pipeline", attention_count)
     context.update(
         rows=shown, selected=selected, columns=columns, view=view, sort=sort, sorts=SORTS, q=q,
-        show_archived=show_archived, total=len(rows), shown_count=len(shown),
+        show_archived=show_archived, total=len(available), shown_count=len(shown),
         stats=[{"status": s, "count": counts.get(s, 0)} for s in STATUSES],
-        statuses=STATUSES, status_filter=status_filter, chips=chips, list_href=link(view="list"), kanban_href=link(view="kanban"),
-        back=request.get_full_path(),
+        statuses=STATUSES, status_filter=status_filter, chips=chips, query_state=state,
+        list_href=state.url(view="list"), kanban_href=state.url(view="kanban"),
+        filters_active=bool(q or status_filter or show_archived),
+        clear_filters_href=state.url(q="", status=(), archived=False, selected=None),
+        include_archived_href=state.url(archived=True),
+        archived_excluded=not show_archived and any(r["archived"] for r in everything),
+        empty_state="workspace" if not everything else "archived" if not available else "filtered",
+        back=reverse("web:pipeline", args=[workspace.pk]) + state.url(),
     )
     return render(request, "web/pipeline.html", context)
 

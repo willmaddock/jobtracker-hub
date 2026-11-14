@@ -9,19 +9,10 @@
 <div class="stats">
   {% for s in stats %}<div class="stat"><b>{{ s.count }}</b><span>{{ s.status }}</span></div>{% endfor %}
 </div>
-<div class="bar">
-  <div class="tog"><a class="{% if view == 'list' %}on{% endif %}" href="{{ list_href }}">List</a><a class="{% if view == 'kanban' %}on{% endif %}" href="{{ kanban_href }}">Kanban (drag cards to move)</a></div>
-  {% for c in chips %}<a class="chip{% if c.on %} on{% endif %}" href="{{ c.href }}">{{ c.status }}</a>{% endfor %}
-  <form method="get">
-    <input type="hidden" name="view" value="{{ view }}">{% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}{% for s in status_filter %}<input type="hidden" name="status" value="{{ s }}">{% endfor %}
-    <label class="chk">Sort by
-      <select name="sort" id="sort-select" aria-label="Sort by">{% for key, label in sorts %}<option value="{{ key }}"{% if key == sort %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-    <label class="chk"><input type="checkbox" name="archived" value="1"{% if show_archived %} checked{% endif %} onchange="this.form.submit()"> Show archived</label>
-  </form>
-</div>
+{% include 'web/includes/application_filters.html' %}
 
 {% if not rows %}
-  <div class="empty">{% if total %}No applications match these filters.{% else %}No applications yet.{% endif %}</div>
+  {% include 'web/includes/empty_state.html' %}
 {% elif view == "kanban" %}
   <div class="kb">
     {% for col in columns %}
@@ -29,7 +20,7 @@
         <div class="ch">{{ col.status|capfirst }} · <b>{{ col.cards|length }}</b></div>
         {% for a in col.cards %}
           <div class="kc" draggable="true" data-id="{{ a.id }}" data-status="{{ a.effective_status }}">
-            <a href="{{ a.href }}"><b>{{ a.effective_company }}</b><small>{{ a.role_label }}</small>{% if a.days_since_activity is not None %}<small>{{ a.days_since_activity }}d</small>{% endif %}</a>
+            <a href="{{ a.href }}"><b>{{ a.effective_company }}</b><small>{{ a.role_label }}</small>{% if a.activity_label %}<small>{{ a.activity_label }}</small>{% endif %}</a>
             <form method="post" action="{% url 'web:application-action' workspace.pk a.id 'status' %}">{% csrf_token %}{% gateway_context %}
               <input type="hidden" name="next" value="{{ back }}"><input type="hidden" name="status" value="">
               <select name="status_move" aria-label="Move {{ a.effective_company }}">
@@ -47,9 +38,9 @@
     <div class="list">
       {% for a in rows %}
         <a class="row{% if selected and a.id == selected.id %} on{% endif %}" href="{{ a.href }}"{% if selected and a.id == selected.id %} aria-current="true"{% endif %}>
-          <span class="pill {{ a.effective_status }}">{{ a.effective_status|capfirst }}</span>
+          {% include 'web/includes/application_status.html' with status=a.effective_status %}
           <b>{{ a.effective_company }}</b><small>{{ a.role_label }}</small>
-          {% if a.days_since_activity is not None %}<small>{{ a.days_since_activity }}d since {% if a.date_applied %}date applied{% else %}last activity{% endif %}</small>{% endif %}
+          {% if a.activity_label %}<small>{{ a.activity_label }}</small>{% endif %}
         </a>
       {% endfor %}
     </div>
@@ -78,7 +69,7 @@
           <div><span>Job title</span><b>{{ selected.role_label }}</b></div>
           <div><span>Status</span><b>{{ selected.effective_status }}</b></div>
           <div><span>Date applied</span><b>{{ selected.date_applied|date:"Y-m-d"|default:"unknown" }}</b></div>
-          <div><span>Days since activity</span><b>{% if selected.days_since_activity is not None %}{{ selected.days_since_activity }}d{% else %}unknown{% endif %}</b></div>
+          <div><span>Days since {{ selected.activity_reference_label }}</span><b>{% if selected.days_since_activity is not None %}{{ selected.days_since_activity }}d{% else %}unknown{% endif %}</b></div>
         </div>
         {% if selected.next_action %}<div class="dg"><div><span>Next action</span><b>{{ selected.next_action }}{% if selected.next_action_date %} · {{ selected.next_action_date|date:"Y-m-d" }}{% endif %}</b></div></div>{% endif %}
         <div>

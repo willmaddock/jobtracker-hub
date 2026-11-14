@@ -1,8 +1,39 @@
-from django.test import TestCase, override_settings
+from datetime import timedelta
+from html.parser import HTMLParser
+from urllib.parse import parse_qs, urlsplit
+
+from django.http import QueryDict
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import User, Workspace
 from applications.models import Application, Override
+
+from .query_state import PipelineQuery
+
+
+class FormFields(HTMLParser):
+    """Read the actual successful controls without relying on HTML formatting."""
+    def __init__(self, html, form_class=None, form_label=None):
+        super().__init__()
+        self.active = False
+        self.fields = []
+        self.form_class, self.form_label = form_class, form_label
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "form":
+            self.active = (attrs.get("class") == self.form_class if self.form_class else
+                           attrs.get("aria-label") == self.form_label)
+        if self.active and tag == "input" and "name" in attrs:
+            if attrs.get("type") != "checkbox" or "checked" in attrs:
+                self.fields.append((attrs["name"], attrs.get("value", "")))
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.active = False
 
 
 class PipelinePageTests(TestCase):
@@ -251,3 +282,238 @@ class SharedShellTests(TestCase):
         self.assertEqual(client.post(reverse("web:sign-out"), {
             "csrfmiddlewaretoken": client.cookies["csrftoken"].value}).status_code, 302)
         self.assertNotIn("_auth_user_id", client.session)
+
+
+class PipelineQueryTests(SimpleTestCase):
+    def test_reserved_characters_round_trip_without_extra_parameters_or_fragment(self):
+        for text in ('R&D', 'C++', 'C#', '50%', 'München 東京', 'x?selected=99&status=rejected',
+                     '\"<script>alert(1)</script>', 'R&D + C# 50% München 東京'):
+            with self.subTest(text=text):
+                state = PipelineQuery(q=text, status=('applied', 'interviewing'), sort='company',
+                                      archived=True, view='kanban', selected=42)
+                url = state.url()
+                self.assertEqual(urlsplit(url).fragment, '')
+                self.assertEqual(PipelineQuery.parse(QueryDict(url[1:])), state)
+                self.assertEqual(parse_qs(urlsplit(url).query)['status'], ['applied', 'interviewing'])
+
+    def test_invalid_values_are_normalized_and_unknown_parameters_dropped(self):
+        state = PipelineQuery.parse(QueryDict(
+            'status=applied&status=bogus&status=applied&status=rejected&sort=bogus&view=bogus&archived=yes&evil=1'))
+        self.assertEqual(state.status, ('applied', 'rejected'))
+        self.assertEqual(state.sort, 'recent')
+        self.assertEqual(state.view, 'list')
+        self.assertFalse(state.archived)
+        self.assertNotIn('evil', state.url())
+
+    def test_invalid_selected_ids_never_raise_or_survive(self):
+        for value in ('', '0', '-1', '1.5', 'abc', '１', '9' * 5000, str(2**63)):
+            with self.subTest(value=value[:30]):
+                query = QueryDict('', mutable=True)
+                query['selected'] = value
+                self.assertIsNone(PipelineQuery.parse(query).selected)
+
+    def test_template_fields_escape_values_and_preserve_repeated_keys(self):
+        from django.template import Context, Template
+        state = PipelineQuery(q='\"><script>unsafe</script>&+#%', status=('applied', 'rejected'), selected=7)
+        html = Template('{% load web_ui %}<form class="search">{% pipeline_fields exclude="sort" %}</form>').render(
+            Context({'query_state': state}))
+        self.assertNotIn('<script>', html)
+        self.assertEqual(FormFields(html, form_class='search').fields, state.items(exclude=('sort',)))
+
+
+class PipelineQueryWorkflowTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = User.objects.create_user('query-owner', password='fixture')
+        cls.other = User.objects.create_user('query-other', password='fixture')
+        cls.ws = Workspace.objects.create(owner=cls.owner, name='Queries')
+        cls.second = Workspace.objects.create(owner=cls.owner, name='Same owner, separate workspace')
+        cls.private = Workspace.objects.create(owner=cls.other, name='Private')
+        cls.empty = Workspace.objects.create(owner=cls.owner, name='Empty')
+        cls.archived_ws = Workspace.objects.create(owner=cls.owner, name='Archived only')
+        cls.term = 'R&D + C# 50% München 東京'
+        cls.a = Application.objects.create(workspace=cls.ws, section='applications', company=cls.term,
+                                           role_label='Analyst', status='applied')
+        cls.b = Application.objects.create(workspace=cls.ws, section='applications', company=cls.term,
+                                           role_label='Engineer', status='interviewing')
+        cls.archived = Application.objects.create(workspace=cls.ws, section='applications', company=cls.term,
+                                                  role_label='Archived role', status='rejected')
+        Override.objects.create(application=cls.archived, archived=True)
+        cls.unrelated = Application.objects.create(workspace=cls.ws, section='applications', company='Unrelated',
+                                                   role_label='Draft', status='drafted')
+        cls.foreign = Application.objects.create(workspace=cls.second, section='applications', company='FOREIGN SECRET',
+                                                 role_label='Other workspace', status='applied')
+        cls.private_app = Application.objects.create(workspace=cls.private, section='applications', company='PRIVATE SECRET',
+                                                     role_label='Other user', status='applied')
+        cls.trashed = Application.objects.create(workspace=cls.ws, section='applications', company='TRASH SECRET',
+                                                 role_label='Trashed', status='applied', trashed_at=timezone.now())
+        cls.outside_pipeline = Application.objects.create(workspace=cls.ws, section='personal', company='SECTION SECRET',
+                                                          role_label='Not in Pipeline', status='unknown')
+        only = Application.objects.create(workspace=cls.archived_ws, section='applications', company='Archive only',
+                                          role_label='Archived', status='applied')
+        Override.objects.create(application=only, archived=True)
+        today = timezone.localdate()
+        Override.objects.create(application=cls.a, date_applied_mode='manual', date_applied=today-timedelta(days=10))
+        Override.objects.create(application=cls.b, date_applied_mode='manual', date_applied=today-timedelta(days=3))
+
+    def setUp(self):
+        self.client.force_login(self.owner)
+
+    def url(self, ws=None):
+        return reverse('web:pipeline', args=[(ws or self.ws).pk])
+
+    def state(self, **changes):
+        return PipelineQuery(q=self.term, status=('applied', 'interviewing'), sort='company',
+                             archived=True, selected=self.b.pk).updated(**changes)
+
+    def get(self, state=None, ws=None):
+        return self.client.get(self.url(ws) + (state.url() if state else ''))
+
+    def test_generated_navigation_preserves_complete_state_and_list_kanban_parity(self):
+        state = self.state()
+        response = self.get(state)
+        self.assertEqual({r['id'] for r in response.context['rows']}, {self.a.pk, self.b.pk})
+        self.assertEqual(response.context['total'], 4)
+        self.assertEqual(response.context['selected']['id'], self.b.pk)
+        for key, view in [('list_href', 'list'), ('kanban_href', 'kanban')]:
+            self.assertEqual(PipelineQuery.parse(QueryDict(response.context[key][1:])), state.updated(view=view))
+        board = self.client.get(self.url() + response.context['kanban_href'])
+        self.assertEqual({r['id'] for c in board.context['columns'] for r in c['cards']}, {self.a.pk, self.b.pk})
+        self.assertIsNone(board.context['selected'])
+        self.assertEqual(board.context['query_state'].selected, self.b.pk)
+        back = self.client.get(self.url() + board.context['list_href'])
+        self.assertEqual(back.context['selected']['id'], self.b.pk)
+        for row in board.context['rows']:
+            opened = self.client.get(self.url() + row['href'])
+            self.assertEqual(opened.context['selected']['id'], row['id'])
+            self.assertEqual(opened.context['query_state'], state.updated(selected=row['id']))
+
+    def test_search_and_sort_forms_preserve_all_other_query_parameters(self):
+        state = self.state(view='kanban')
+        response = self.get(state)
+        html = response.content.decode()
+        self.assertEqual(FormFields(html, form_class='search').fields,
+                         [('q', state.q)] + state.items(exclude=('q',)))
+        self.assertEqual(FormFields(html, form_label='Sort and archive filters').fields,
+                         state.items(exclude=('sort', 'archived')) + [('archived', '1')])
+        submitted = QueryDict('', mutable=True)
+        for name, value in FormFields(html, form_class='search').fields:
+            submitted.appendlist(name, value)
+        searched = self.client.get(self.url(), submitted)
+        self.assertEqual(searched.context['query_state'], state)
+
+    def test_status_toggles_preserve_other_filters_and_allow_multiple_values(self):
+        response = self.get(self.state())
+        chips = {c['status']: c for c in response.context['chips']}
+        removed = self.client.get(self.url() + chips['applied']['href'])
+        self.assertEqual(removed.context['query_state'].status, ('interviewing',))
+        self.assertEqual([r['id'] for r in removed.context['rows']], [self.b.pk])
+        added = self.client.get(self.url() + chips['rejected']['href'])
+        self.assertEqual(added.context['query_state'], self.state(status=('applied', 'interviewing', 'rejected')))
+        self.assertEqual({r['id'] for r in added.context['rows']}, {self.a.pk, self.b.pk, self.archived.pk})
+
+    def test_unavailable_selections_never_render_or_propagate(self):
+        invalid = [self.foreign.pk, self.private_app.pk, self.trashed.pk, self.outside_pipeline.pk,
+                   self.archived.pk, self.unrelated.pk, 99999999]
+        for view in ('list', 'kanban'):
+            for wanted in invalid:
+                with self.subTest(view=view, wanted=wanted):
+                    response = self.get(self.state(view=view, archived=False, selected=wanted))
+                    state = response.context['query_state']
+                    self.assertIn(state.selected, (self.a.pk, self.b.pk, None))
+                    for secret in ('FOREIGN SECRET', 'PRIVATE SECRET', 'TRASH SECRET', 'SECTION SECRET'):
+                        self.assertNotContains(response, secret)
+                    self.assertNotIn(f'selected={wanted}', response.context['back'])
+                    if view == 'kanban':
+                        self.assertIsNone(state.selected)
+
+    def test_invalid_selection_text_has_safe_default_and_never_raises(self):
+        for value in ('abc', '-2', '0', '9' * 5000, str(2**63)):
+            with self.subTest(value=value[:20]):
+                response = self.client.get(self.url(), {'selected': value, 'sort': 'bogus', 'view': 'bogus'})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.context['selected']['id'], self.b.pk)
+                self.assertEqual(response.context['query_state'].sort, 'recent')
+
+    def test_filter_removing_selection_clears_it_and_empty_actions_have_safe_state(self):
+        response = self.get(self.state(q='No such application'))
+        self.assertIsNone(response.context['selected'])
+        self.assertIsNone(response.context['query_state'].selected)
+        self.assertContains(response, 'data-empty-state="filtered"')
+        cleared = self.client.get(self.url() + response.context['clear_filters_href'])
+        self.assertEqual(cleared.context['query_state'].q, '')
+        self.assertEqual(cleared.context['query_state'].status, ())
+        self.assertFalse(cleared.context['show_archived'])
+        self.assertEqual(cleared.context['sort'], 'company')
+
+    def test_empty_workspace_filtered_and_archived_states_are_distinct(self):
+        self.assertContains(self.get(ws=self.empty), 'data-empty-state="workspace"')
+        self.assertContains(self.get(PipelineQuery(q='missing')), 'data-empty-state="filtered"')
+        archive = self.get(ws=self.archived_ws)
+        self.assertContains(archive, 'data-empty-state="archived"')
+        included = self.client.get(self.url(self.archived_ws) + archive.context['include_archived_href'])
+        self.assertContains(included, 'Archive only')
+        self.assertNotContains(included, 'data-empty-state=')
+        # A status-only miss is filtered-empty even without a search term.
+        self.assertContains(self.get(PipelineQuery(status=('ghosted',))), 'data-empty-state="filtered"')
+        archived_match = self.get(PipelineQuery(status=('rejected',)))
+        self.assertContains(archived_match, 'Archived applications are excluded.')
+        self.assertContains(self.client.get(self.url() + archived_match.context['include_archived_href']), 'Archived role')
+
+    def test_special_character_queries_render_and_round_trip_as_literal_text(self):
+        for term in ('&', '+', '#', '%', 'München', '東京', self.term):
+            with self.subTest(term=term):
+                response = self.get(self.state(q=term))
+                self.assertEqual({r['id'] for r in response.context['rows']}, {self.a.pk, self.b.pk})
+                next_page = self.client.get(self.url() + response.context['kanban_href'])
+                self.assertEqual(next_page.context['q'], term)
+        self.assertNotContains(self.get(PipelineQuery(q='\"><script>unsafe</script>')), '<script>unsafe</script>')
+
+    def test_activity_labels_follow_existing_reset_applied_activity_precedence(self):
+        override = Override.objects.get(application=self.a)
+        override.activity_override = timezone.localdate()
+        override.save(update_fields=['activity_override'])
+        self.unrelated.last_activity_date = timezone.localdate()-timedelta(days=4)
+        self.unrelated.save(update_fields=['last_activity_date'])
+        for view in ('list', 'kanban'):
+            response = self.get(PipelineQuery(view=view))
+            rows = {r['id']: r for r in response.context['rows']}
+            self.assertEqual(rows[self.a.pk]['activity_label'], '0d since activity reset')
+            self.assertEqual(rows[self.b.pk]['activity_label'], '3d since date applied')
+            self.assertEqual(rows[self.unrelated.pk]['activity_label'], '4d since last activity')
+            self.assertContains(response, '0d since activity reset')
+        override.refresh_from_db()
+        self.assertEqual(override.date_applied, timezone.localdate()-timedelta(days=10))
+
+    def test_unknown_activity_remains_unknown_without_manufactured_dates(self):
+        response = self.get(PipelineQuery(selected=self.unrelated.pk))
+        self.assertEqual(response.context['selected']['activity_label'], '')
+        self.assertIsNone(response.context['selected']['days_since_activity'])
+        self.assertContains(response, 'Date applied not known')
+
+    def test_sorting_semantics_are_unchanged(self):
+        self.assertEqual([r['id'] for r in self.get(PipelineQuery()).context['rows']],
+                         [self.b.pk, self.a.pk, self.unrelated.pk])
+        self.assertEqual([r['id'] for r in self.get(PipelineQuery(sort='quiet')).context['rows']],
+                         [self.a.pk, self.b.pk, self.unrelated.pk])
+
+    def test_existing_actions_keep_query_context_and_workspace_isolation(self):
+        state = self.state()
+        page = self.get(state)
+        for action, data in [('follow-up', {}), ('reset-clock', {}), ('status', {'status': 'applied'})]:
+            with self.subTest(action=action):
+                response = self.client.post(reverse('web:application-action', args=[self.ws.pk, self.b.pk, action]),
+                                            {**data, 'next': page.context['back']})
+                self.assertEqual(response['Location'], self.url() + state.url())
+                followed = self.client.get(response['Location'])
+                self.assertEqual(followed.context['query_state'], state)
+        self.assertFalse(Override.objects.filter(application=self.foreign).exists())
+        self.assertFalse(Override.objects.filter(application=self.private_app).exists())
+
+    def test_query_state_does_not_bypass_workspace_ownership(self):
+        response = self.get(self.state(selected=self.a.pk), ws=self.private)
+        self.assertEqual(response.status_code, 404)
+        own_tab = self.get(self.state())
+        other_tab = self.get(PipelineQuery(selected=self.a.pk), ws=self.second)
+        self.assertEqual(other_tab.context['selected']['id'], self.foreign.pk)
+        self.assertEqual(own_tab.context['selected']['id'], self.b.pk)

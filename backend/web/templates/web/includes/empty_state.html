@@ -1,0 +1,12 @@
+<div class="empty" role="status" data-empty-state="{{ empty_state }}">
+  {% if empty_state == 'workspace' %}
+    <p>No applications yet.</p>
+  {% elif empty_state == 'archived' %}
+    <p>All applications are archived.</p>
+  {% else %}
+    <p>No applications match these filters.</p>
+    {% if archived_excluded %}<p>Archived applications are excluded.</p>{% endif %}
+  {% endif %}
+  {% if empty_state != 'workspace' and archived_excluded %}<a class="btn" href="{{ include_archived_href }}">Show archived applications</a>{% endif %}
+  {% if filters_active %}<a class="btn" href="{{ clear_filters_href }}">Clear filters</a>{% endif %}
+</div>
