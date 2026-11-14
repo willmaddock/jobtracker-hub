@@ -1,5 +1,78 @@
 # Django migration: current status
 
+## AUTH-02.1 — native ordinary-Django password/TOTP slice — 2026-11-14
+
+Implemented, uncommitted and awaiting review on `feature/django-templates-uiux` from
+`d847f62321e9e2d812c6ef105694fc937176b76e`. All UI-01 through UI-03, AUTH-01.1 through
+AUTH-01.3, SEC-AUTH-01 and SEC-AUTH-02 checkpoints remain committed ancestors. Django
+templates remain the hosted-product direction; React/FastAPI remains the functional
+reference and fallback. Historical sections below do not authorize subsequent stages.
+
+New GET/HEAD-only routes: `auth:sign-in`, `auth:continue`, `auth:verify`, `auth:help` and
+`auth:enrollment-required` under `/auth/`. Existing Django identity resolution precedes
+the read-only `project_auth_state` projection; the projection only selects presentation.
+Valid pending/unverified enrolled sessions reach TOTP; enrollment-required sessions get
+an explicit handoff to the existing ordinary root interface; verified presentation directs
+to `/app/`, whose existing middleware/ownership controls still decide access. Invalid,
+expired, contradictory or cross-account state gets restart guidance without redirect loops.
+No GET initiates enrollment, issues codes or renews the pending timestamp.
+
+Gateway native-page requests receive early 404 refusal before auth-page identity/projection
+resolution, without gateway bootstrap or new context protocols. Ordinary unsafe methods
+receive 405, including without CSRF: the read-only views are CSRF-exempt solely to let their
+method guard reject them. Existing mutation APIs retain all CSRF and authentication controls.
+Root `/`, `LOGIN_URL`, gateway classification/middleware and authentication services are unchanged.
+
+The dedicated v0.4-inspired 42%/58% desktop shell and single-column mobile cards reuse
+semantic tokens and the existing browser-local Light/Dark/System theme mechanism. No app
+sidebar, workspace navigation or `shell.js` is loaded. Forms have labels, associated errors,
+separate live regions, keyboard password visibility, paste-friendly single-field TOTP and
+44px primary targets. Without JavaScript, forms stay disabled and explain the requirement.
+
+The controller submits password/TOTP only through committed `JTHAuthClient` after deliberate
+submission, then navigates to the fixed `/auth/continue/` server recheck; API payload flags
+never grant access. Duplicate submissions are blocked. Sensitive inputs clear on submission,
+visibility loss and departure; no focus is stolen. Errors retain authoritative status/code
+diagnostics and readable Retry-After guidance. Uncertain outcomes and stopped requests
+require explicit state recheck, without replay or a claim of server rollback. Stale replies
+are discarded; BFCache restoration rechecks via GET, including guidance-only pages.
+
+Fresh verification with disposable SQLite databases/media, synthetic accounts, in-memory
+email and temporary Chrome profiles; no real tracker data, SMTP or private backends:
+
+- Focused native-page tests: **14 passed**; broader native-page/state/account-security
+  integration run: **193 passed**, no skips. These focused runs used temporary test-only
+  fast password hashing; complete suites used repository isolated settings/normal hashers.
+- Complete ordinary Django, including complete accounts/web suites: **1,659 run,
+  1,646 passed, 13 PostgreSQL-only skips**.
+- Complete gateway Django: **119 run, 117 passed, two PostgreSQL-only skips**.
+- New native Chromium harness: **43 passed**. Real password/TOTP success reaches Pipeline;
+  invalid credentials/code, expiry, read-only enrollment handoff, no-JS, gateway refusal,
+  keyboard toggle, browser Back, simulated BFCache restoration and actual delayed-response
+  cancellation/state recheck are covered. No automatic auth/CSRF request occurs on page load.
+- Existing template Chromium harness: **145 passed**. Existing gateway Chromium security
+  harness: **83 passed**, including original React auth, lineage and DOCX defenses.
+- All frontend JavaScript regressions: **162 passed**, including **17 new deterministic
+  controller tests** for duplicate/stale requests, errors, timeouts, cancellation and lifecycle.
+- Light/Dark text contrast, including credential-error states: minimum **5.51:1** measured
+  conservatively against the brightest branding-gradient surface. 390px and 320px checks
+  show no horizontal overflow. Required full-resolution synthetic screenshots were captured
+  with password/code fields verified empty, and desktop/mobile/error/guidance images inspected.
+- Repository-wide Ruff and tracked/new-file whitespace checks: **passed**.
+
+Limits: Safari, Firefox, real browser 200% zoom and manual assistive-technology testing
+were not performed. BFCache restoration events are simulated; browser Back is exercised.
+PostgreSQL concurrency, physical WebAuthn, production deployment, real SMTP/shared-cache
+throttling and external-client compatibility remain unverified. Native recovery/email/
+passkey/enrollment pages remain deferred; ordinary cross-account inconsistent sessions use
+restart/existing-interface guidance. Cancellation never guarantees undo of server processing.
+
+Exactly the 15 authorized files changed: URL configuration, this status file and 13 new
+presentation/test files. Existing API responses, session/MFA authority, SEC-AUTH-01/02,
+gateway production source/protocols, Pipeline/account UI, DOCX protections, models/migrations,
+dependencies and CI are unchanged. Both protected branch refs remain unchanged. No staging,
+commit, push, merge, rebase, branch switch, AUTH-02.2+ or tracker-context safeguard is included.
+
 ## SEC-AUTH-02 — restricted authentication workspace metadata — 2026-11-14
 
 Implemented, uncommitted and awaiting review on `feature/django-templates-uiux` from

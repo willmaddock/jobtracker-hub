@@ -1,0 +1,23 @@
+{% extends 'web/auth/base.html' %}
+{% block title %}{% if enrollment %}Authenticator setup required{% else %}Sign-in help{% endif %}{% endblock %}
+{% block content %}
+<p class="card-kicker">{% if enrollment %}One more step{% else %}Sign-in support{% endif %}</p>
+<h1>{% if enrollment %}Set up your authenticator{% elif unavailable %}Verification is unavailable{% else %}Find your next step{% endif %}</h1>
+{% if enrollment %}
+<p class="lead">Your account requires authenticator setup before you can open applications.</p>
+<p class="feedback notice">Setup currently takes place in the existing Django sign-in interface. Opening this guidance page has not started enrollment.</p>
+<a class="primary" href="/">Open existing setup interface <span aria-hidden="true">→</span></a>
+<p class="fineprint">Complete setup and save the recovery codes delivered there. Then return to <a href="{% url 'auth:continue' %}">check sign-in state</a>.</p>
+{% else %}
+<p class="lead">Use the sign-in options already available for your account.</p>
+{% if unavailable %}<p class="feedback notice">An authenticator submission is not currently available for this attempt. The existing interface can show eligible alternatives or the server's account guidance.</p>{% endif %}
+<ol class="help-list">
+  <li><strong>Check your credentials.</strong> Use the username and password provided for your account.</li>
+  <li><strong>Need another verification method?</strong> The existing interface shows supported options when eligible. Previously saved recovery codes are single use.</li>
+  <li><strong>Still unable to sign in?</strong> Contact the person who administers your account. There is no self-service password reset on this page.</li>
+</ol>
+<a class="secondary" href="/">Open existing sign-in interface</a>
+{% endif %}
+<div class="form-bottom"><a href="{% url 'auth:sign-in' %}">Return to sign-in</a><a href="{% url 'auth:continue' %}">Check sign-in state</a></div>
+<p class="fineprint">Leaving a page or stopping a request does not guarantee cancellation. Starting another sign-in requires an explicit submission.</p>
+{% endblock %}

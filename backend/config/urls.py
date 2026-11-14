@@ -21,6 +21,7 @@ from django.urls import include, path
 from core.frontend import index, asset
 
 _foundation_urlpatterns = [
+    path('auth/', include('web.auth_urls')),
     path('app/', include('web.urls')),
     path('', index, name='frontend'),
     path('<str:name>', asset, name='frontend-asset'),
@@ -36,6 +37,7 @@ _foundation_urlpatterns = [
 if settings.JTH_GATEWAY:
     from gateway.views import index as gateway_index
     urlpatterns = [
+        path('auth/', include('web.auth_urls')),
         path('app/', include('web.urls')),
         path('', gateway_index, name='frontend'),
         path('<str:name>', asset, name='frontend-asset'),

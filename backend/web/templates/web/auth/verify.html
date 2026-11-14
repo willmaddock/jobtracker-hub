@@ -1,0 +1,20 @@
+{% extends 'web/auth/base.html' %}
+{% block title %}Authenticator verification{% endblock %}
+{% block content %}
+<p class="card-kicker">Two-step verification</p>
+<h1>Check your authenticator</h1>
+<p class="lead" id="code-hint">Enter the current six-digit code from your authenticator app. You can paste the whole code.</p>
+{% include 'web/auth/includes/feedback.html' %}
+<form id="auth-form" data-auth-action="totp" method="post" action="/api/auth/mfa/verify">
+  <fieldset id="auth-fields" disabled>
+    <legend class="sr-only">Authenticator verification</legend>
+    <div class="field"><label for="code">Authenticator code</label>
+      <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required aria-describedby="code-hint auth-error auth-error-meta">
+    </div>
+    <button id="auth-submit" class="primary" type="submit">Verify and continue <span aria-hidden="true">→</span></button>
+  </fieldset>
+  <button id="auth-cancel" class="text-button" type="button" hidden>Stop waiting</button>
+</form>
+<div class="form-bottom"><a href="{% url 'auth:help' %}">Can't use your authenticator?</a><a href="{% url 'auth:sign-in' %}">Check sign-in step</a></div>
+<p class="fineprint">Leaving this page does not cancel verification. If a request is interrupted, check its state before submitting again.</p>
+{% endblock %}

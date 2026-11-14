@@ -1,0 +1,26 @@
+{% extends 'web/auth/base.html' %}
+{% block title %}Sign in{% endblock %}
+{% block content %}
+<p class="card-kicker">Welcome back</p>
+<h1>{% if restart %}Start a fresh sign-in{% else %}Sign in to your workspace{% endif %}</h1>
+<p class="lead">Use your administrator-provided username and password to continue.</p>
+{% if restart %}<div class="feedback notice" id="restart-guidance">This sign-in attempt expired or the session changed. Enter your credentials to start a fresh attempt. If you were switching accounts, use the <a href="/">existing sign-in interface</a> to check or sign out of the previous account first. Leaving a page does not cancel a pending attempt.</div>{% endif %}
+{% include 'web/auth/includes/feedback.html' %}
+<form id="auth-form" data-auth-action="password" method="post" action="/api/auth/login">
+  <fieldset id="auth-fields" disabled>
+    <legend class="sr-only">Username and password</legend>
+    <div class="field"><label for="username">Username</label>
+      <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required aria-describedby="username-hint auth-error auth-error-meta">
+      <p id="username-hint" class="hint">Enter the username assigned to your account.</p>
+    </div>
+    <div class="field"><label for="password">Password</label>
+      <div class="password-wrap"><input id="password" name="password" type="password" autocomplete="current-password" required aria-describedby="auth-error auth-error-meta">
+      <button id="password-toggle" type="button" aria-controls="password" aria-pressed="false">Show</button></div>
+    </div>
+    <button id="auth-submit" class="primary" type="submit">Continue <span aria-hidden="true">→</span></button>
+  </fieldset>
+  <button id="auth-cancel" class="text-button" type="button" hidden>Stop waiting</button>
+</form>
+<div class="form-bottom"><a href="{% url 'auth:help' %}">Need help signing in?</a></div>
+<p class="fineprint">Your account may require an authenticator step before you can access applications.</p>
+{% endblock %}
