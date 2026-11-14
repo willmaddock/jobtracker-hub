@@ -1,0 +1,32 @@
+{% extends 'web/base.html' %}
+{% block title %}{{ account_page_title }} · JobTracker Hub{% endblock %}
+{% block topbar %}
+<header class="top">
+  <div class="header-context">
+    <button class="icon-button mobile-nav-toggle" type="button" id="mobile-nav-toggle" aria-label="Open navigation" aria-expanded="false" aria-controls="app-sidebar"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li>Account</li><li aria-current="page">{{ account_page_title }}</li></ol></nav>
+  </div>
+  {% include 'web/includes/account_menu.html' %}
+</header>
+{% endblock %}
+{% block content %}
+<div class="stack" style="width:100%;max-width:880px">
+  <div><h1>{{ account_page_title }}</h1><p class="sub">{% block account_description %}Your account information.{% endblock %}</p></div>
+  <nav class="tog" aria-label="Account pages" style="align-self:flex-start">
+    <a href="{{ profile_href }}"{% if account_page == 'profile' %} class="on" aria-current="page"{% endif %}>My profile</a>
+    <a href="{{ preferences_href }}"{% if account_page == 'preferences' %} class="on" aria-current="page"{% endif %}>Preferences</a>
+  </nav>
+  {% block account_content %}
+  <section class="card stack" aria-labelledby="profile-details-title">
+    <h2 id="profile-details-title" style="font-size:20px;margin:0">Personal details</h2>
+    <dl class="dg" style="margin:0">
+      <div><dt class="eyebrow soft">Full name</dt><dd style="margin:4px 0 0">{{ profile_full_name|default:'Not provided' }}</dd></div>
+      <div><dt class="eyebrow soft">Username</dt><dd style="margin:4px 0 0">{{ request.user.get_username }}</dd></div>
+      <div><dt class="eyebrow soft">Email address</dt><dd style="margin:4px 0 0">{{ request.user.email|default:'Not provided' }}</dd></div>
+      <div><dt class="eyebrow soft">Member since</dt><dd style="margin:4px 0 0">{{ request.user.date_joined|date:'F j, Y' }}</dd></div>
+    </dl>
+    <p class="sub" style="margin:0">Account information is read-only.</p>
+  </section>
+  {% endblock %}
+</div>
+{% endblock %}

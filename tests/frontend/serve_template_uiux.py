@@ -12,6 +12,7 @@ import signal
 from socketserver import ThreadingMixIn
 import sys
 import tempfile
+import time
 from wsgiref.simple_server import WSGIServer, WSGIRequestHandler, make_server
 
 
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--mfa-required", action="store_true", help="Separate disposable MFA enforcement fixture")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     sys.path.insert(0, str(ROOT / "backend"))
@@ -36,11 +38,12 @@ def main():
         settings.MEDIA_ROOT = str(Path(directory) / "media")
         settings.ROOT_URLCONF = __name__
         settings.ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
-        settings.MFA_REQUIRED = False
+        settings.MFA_REQUIRED = args.mfa_required
         settings.EMAIL_SIGNIN_ENABLED = False
         settings.EMAIL_SIGNUP_OPEN = False
-        settings.SESSION_COOKIE_NAME = "jth_ui01_fixture_session"
-        settings.CSRF_COOKIE_NAME = "jth_ui01_fixture_csrf"
+        suffix = "_mfa" if args.mfa_required else ""
+        settings.SESSION_COOKIE_NAME = "jth_ui01_fixture_session" + suffix
+        settings.CSRF_COOKIE_NAME = "jth_ui01_fixture_csrf" + suffix
         settings.SESSION_COOKIE_SECURE = False
         settings.CSRF_COOKIE_SECURE = False
 
@@ -105,6 +108,16 @@ def main():
         archived_app = Application.objects.create(workspace=archived_workspace, section="applications",
                                                   company="Archived fixture company", role_label="Analyst", status="applied")
         Override.objects.create(application=archived_app, archived=True)
+        mfa_info = {}
+        if args.mfa_required:
+            from accounts import mfa, totp
+            enrolled = User.objects.create_user("ui03-enrolled", password="disposable-ui01-password",
+                                               first_name="Enrolled", last_name="Fixture", email="enrolled@example.test")
+            secret, _ = mfa.begin_enrollment(enrolled)
+            past = time.time() - 90
+            codes = mfa.confirm_enrollment(enrolled, totp.totp_at(secret, past), now=past)
+            # Synthetic credentials only, consumed by the isolated browser runner.
+            mfa_info = {"mfa_user": enrolled.username, "recovery_code": codes[0]}
 
         @login_required
         def state(request):
@@ -129,7 +142,7 @@ def main():
                                  "owned_workspace_count": owner.workspaces.count(),
                                  "query_workspace": query_workspace.pk, "query_apps": [a.pk for a in query_apps],
                                  "query_term": query_term, "empty_workspace": empty_workspace.pk,
-                                 "archived_workspace": archived_workspace.pk})
+                                 "archived_workspace": archived_workspace.pk, **mfa_info})
 
         # Declared after settings/setup, and exposed only by this loopback fixture.
         globals()["urlpatterns"] = [

@@ -237,7 +237,9 @@ class SharedShellTests(TestCase):
         self.assertContains(response, 'value="dark"')
         self.assertContains(response, f'action="{reverse("web:sign-out")}"', count=1)
         self.assertContains(response, 'aria-disabled="true" title="Coming soon">+ Start Fresh')
-        for text in ("+ New application", "/app/account/", "/app/workspaces/new/"):
+        self.assertContains(response, reverse('web:profile'))
+        self.assertContains(response, reverse('web:preferences'))
+        for text in ("+ New application", "/app/account/security/", "/app/workspaces/new/"):
             self.assertNotContains(response, text)
 
     def test_workspace_less_home_still_has_identity_and_safe_shell(self):
@@ -517,3 +519,170 @@ class PipelineQueryWorkflowTests(TestCase):
         other_tab = self.get(PipelineQuery(selected=self.a.pk), ws=self.second)
         self.assertEqual(other_tab.context['selected']['id'], self.foreign.pk)
         self.assertEqual(own_tab.context['selected']['id'], self.b.pk)
+
+
+class ReadOnlyAccountPageTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = User.objects.create_user('account-owner', password='fixture', first_name='Demo',
+                                            last_name='Person', email='owner@example.test')
+        cls.other = User.objects.create_user('account-other', password='fixture', first_name='PRIVATE PERSON',
+                                            email='private@example.test')
+        cls.ws = Workspace.objects.create(owner=cls.owner, name='Account workspace A')
+        cls.second = Workspace.objects.create(owner=cls.owner, name='Account workspace B')
+        cls.private = Workspace.objects.create(owner=cls.other, name='PRIVATE WORKSPACE')
+
+    def setUp(self):
+        self.client.force_login(self.owner)
+
+    def pages(self):
+        return [reverse('web:profile'), reverse('web:preferences')]
+
+    def test_named_routes_and_existing_shell_render(self):
+        self.assertEqual(reverse('web:profile'), '/app/account/profile/')
+        self.assertEqual(reverse('web:preferences'), '/app/account/preferences/')
+        for url, title in zip(self.pages(), ['My profile', 'Preferences']):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertContains(response, f'<h1>{title}</h1>')
+                self.assertContains(response, 'aria-label="Account pages"')
+                self.assertContains(response, 'aria-label="Breadcrumb"')
+                self.assertTemplateUsed(response, 'web/base.html')
+                self.assertContains(response, 'id="mobile-nav-toggle"')
+                self.assertContains(response, 'Skip to content')
+                self.assertIn('no-store', response['Cache-Control'])
+
+    def test_profile_displays_only_current_user_existing_fields(self):
+        response = self.client.get(reverse('web:profile'), {'user': self.other.pk, 'user_id': self.other.pk})
+        for text in ['Demo Person', 'account-owner', 'owner@example.test', 'Member since', 'Account information is read-only.']:
+            self.assertContains(response, text)
+        for text in ['PRIVATE PERSON', 'private@example.test', 'PRIVATE WORKSPACE', self.owner.password]:
+            self.assertNotContains(response, text)
+        self.assertNotContains(response, 'name="email"')
+        self.assertNotContains(response, 'name="password"')
+        self.assertNotContains(response, 'type="text"')
+
+    def test_account_switch_does_not_disclose_previous_identity(self):
+        self.client.get(reverse('web:profile'))
+        self.client.force_login(self.other)
+        response = self.client.get(reverse('web:profile'))
+        self.assertContains(response, 'PRIVATE PERSON')
+        self.assertNotContains(response, 'owner@example.test')
+        self.assertNotContains(response, 'Account workspace A')
+
+    def test_identity_fields_are_escaped(self):
+        self.owner.first_name = '<script>never execute</script>'
+        self.owner.email = '\"><img src=x onerror=alert(1)>'
+        self.owner.save(update_fields=['first_name', 'email'])
+        response = self.client.get(reverse('web:profile'))
+        self.assertContains(response, '&lt;script&gt;never execute&lt;/script&gt;')
+        self.assertNotContains(response, '<script>never execute</script>')
+        self.assertNotContains(response, '<img src=x')
+
+    def test_missing_optional_identity_is_honest_and_username_remains_available(self):
+        self.owner.first_name = self.owner.last_name = self.owner.email = ''
+        self.owner.save(update_fields=['first_name', 'last_name', 'email'])
+        response = self.client.get(reverse('web:profile'))
+        self.assertContains(response, 'Not provided', count=2)
+        self.assertContains(response, 'Account menu for account-owner')
+
+    def test_account_pages_without_workspace_do_not_create_one(self):
+        empty = User.objects.create_user('no-workspace-account', password='fixture')
+        self.client.force_login(empty)
+        for url in self.pages():
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotContains(response, '/app/w/')
+            self.assertFalse(empty.workspaces.exists())
+
+    def test_explicit_workspace_context_is_owned_and_independent_across_tabs(self):
+        for url in self.pages():
+            first = self.client.get(url, {'workspace': self.ws.pk})
+            second = self.client.get(url, {'workspace': self.second.pk})
+            again = self.client.get(url, {'workspace': self.ws.pk})
+            self.assertEqual(first.context['workspace'], self.ws)
+            self.assertEqual(second.context['workspace'], self.second)
+            self.assertEqual(again.context['workspace'], self.ws)
+            self.assertEqual(first.context['profile_href'], reverse('web:profile') + f'?workspace={self.ws.pk}')
+            for value in (self.private.pk, 999999, 'invalid', '-1', '0', '', '9' * 5000):
+                with self.subTest(url=url, value=str(value)[:20]):
+                    self.assertEqual(self.client.get(url, {'workspace': value}).status_code, 404)
+
+    def test_account_disclosure_links_only_supported_pages_once(self):
+        response = self.client.get(reverse('web:pipeline', args=[self.ws.pk]))
+        for url in self.pages():
+            self.assertContains(response, f'href="{url}?workspace={self.ws.pk}"', count=1)
+        for url in ('/app/account/security/', '/app/account/password/', '/app/account/devices/', '/app/account/delete/'):
+            self.assertNotContains(response, url)
+        self.assertContains(response, 'name="csrfmiddlewaretoken"')
+        self.assertContains(response, f'action="{reverse("web:sign-out")}"', count=1)
+
+    def test_preferences_reuse_browser_theme_controls_without_write_form(self):
+        response = self.client.get(reverse('web:preferences'))
+        for theme in ('system', 'light', 'dark'):
+            self.assertContains(response, f'name="page-theme" value="{theme}" data-theme-set="{theme}"')
+        self.assertContains(response, 'Your choice is saved in this browser')
+        self.assertContains(response, 'System follows your device')
+        self.assertNotContains(response, 'action="/app/account/preferences/')
+        self.assertNotContains(response, 'Save changes')
+
+    def test_get_head_and_rejected_mutations_preserve_stored_data(self):
+        before = list(User.objects.values())
+        workspace_before = list(Workspace.objects.values())
+        for url in self.pages():
+            self.assertEqual(self.client.get(url).status_code, 200)
+            self.assertEqual(self.client.head(url).status_code, 200)
+            for method in ('post', 'put', 'patch', 'delete'):
+                response = getattr(self.client, method)(url, {'email': 'changed@example.test', 'theme': 'dark'})
+                self.assertEqual(response.status_code, 405)
+        self.assertEqual(list(User.objects.values()), before)
+        self.assertEqual(list(Workspace.objects.values()), workspace_before)
+
+    def test_anonymous_and_expired_sessions_cannot_read_account_pages(self):
+        self.client.logout()
+        for url in self.pages():
+            self.assertRedirects(self.client.get(url), '/?next=' + url, fetch_redirect_response=False)
+        self.client.force_login(self.owner)
+        session = self.client.session
+        session.set_expiry(-1)
+        session.save()
+        for url in self.pages():
+            self.assertEqual(self.client.get(url).status_code, 302)
+
+    @override_settings(MFA_REQUIRED=True)
+    def test_password_only_session_is_blocked_and_verified_session_is_admitted(self):
+        for url in self.pages():
+            self.assertRedirects(self.client.get(url), '/', fetch_redirect_response=False)
+        session = self.client.session
+        session['mfa_verified'] = True
+        session.save()
+        for url in self.pages():
+            self.assertEqual(self.client.get(url).status_code, 200)
+
+    @override_settings(MFA_REQUIRED=True)
+    def test_enrollment_required_login_cannot_read_account_pages(self):
+        from rest_framework.test import APIClient
+        client = APIClient(enforce_csrf_checks=True)
+        token = client.get('/api/auth/csrf').json()['csrfToken']
+        response = client.post('/api/auth/login', {'username': self.owner.username, 'password': 'fixture'},
+                               format='json', HTTP_X_CSRFTOKEN=token)
+        self.assertTrue(response.json()['mfa_enrollment_required'])
+        for url in self.pages():
+            self.assertRedirects(client.get(url), '/', fetch_redirect_response=False)
+
+    @override_settings(MFA_REQUIRED=True)
+    def test_pending_second_factor_cannot_read_account_pages(self):
+        import time
+        from accounts import mfa, totp
+        from rest_framework.test import APIClient
+        secret, _ = mfa.begin_enrollment(self.owner)
+        past = time.time() - 90
+        mfa.confirm_enrollment(self.owner, totp.totp_at(secret, past), now=past)
+        client = APIClient(enforce_csrf_checks=True)
+        token = client.get('/api/auth/csrf').json()['csrfToken']
+        response = client.post('/api/auth/login', {'username': self.owner.username, 'password': 'fixture'},
+                               format='json', HTTP_X_CSRFTOKEN=token)
+        self.assertTrue(response.json()['mfa_required'])
+        self.assertNotIn('_auth_user_id', client.session)
+        for url in self.pages():
+            self.assertEqual(client.get(url).status_code, 302)

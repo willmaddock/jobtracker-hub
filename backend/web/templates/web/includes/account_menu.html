@@ -6,6 +6,8 @@
   <div class="disclosure-panel account-panel" id="account-panel" aria-labelledby="account-panel-title">
     <div class="panel-heading" id="account-panel-title">Your account</div>
     <div class="account-identity"><strong>{{ account_name }}</strong>{% if request.user.email %}<span>{{ request.user.email }}</span>{% endif %}</div>
+    <a class="panel-link" href="{% url 'web:profile' %}{% if workspace %}?workspace={{ workspace.pk }}{% endif %}"{% if account_page == 'profile' %} aria-current="page"{% endif %}>My profile</a>
+    <a class="panel-link" href="{% url 'web:preferences' %}{% if workspace %}?workspace={{ workspace.pk }}{% endif %}"{% if account_page == 'preferences' %} aria-current="page"{% endif %}>Preferences</a>
     <fieldset class="theme-options">
       <legend>Appearance</legend>
       <label><input type="radio" name="shell-theme" value="system" data-theme-set="system" checked> System</label>

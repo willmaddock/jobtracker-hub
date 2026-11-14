@@ -1,0 +1,16 @@
+{% extends 'web/account/profile.html' %}
+{% block account_description %}Make JobTracker Hub feel at home in your browser.{% endblock %}
+{% block account_content %}
+<section class="card stack" aria-labelledby="appearance-title">
+  <h2 id="appearance-title" style="font-size:20px;margin:0">Appearance</h2>
+  <p class="sub" id="appearance-description" style="margin:0">Choose a color theme. System follows your device’s appearance.</p>
+  <fieldset class="theme-options" aria-describedby="appearance-description appearance-storage">
+    <legend>Color theme</legend>
+    <label><input type="radio" name="page-theme" value="system" data-theme-set="system" checked> System</label>
+    <label><input type="radio" name="page-theme" value="light" data-theme-set="light"> Light</label>
+    <label><input type="radio" name="page-theme" value="dark" data-theme-set="dark"> Dark</label>
+  </fieldset>
+  <p class="sub" id="appearance-storage" style="margin:0">Your choice is saved in this browser and applies across your workspaces.</p>
+  <noscript><p class="sub">Enable JavaScript to change and save your appearance choice.</p></noscript>
+</section>
+{% endblock %}

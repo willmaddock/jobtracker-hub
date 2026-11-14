@@ -162,28 +162,29 @@ def main():
               browser)
         print(f"CONTRAST {theme} minimum {min(sample['ratio'] for sample in samples):.4f}:1", flush=True)
 
+    def start_fixture(label="fixture", extra_args=()):
+        log_path = artifacts / (label + ".log")
+        server_log = open(log_path, "wb")
+        handles.append(server_log)
+        server = subprocess.Popen([sys.executable, "-B", str(ROOT / "tests/frontend/serve_template_uiux.py"), *extra_args],
+                                  cwd=ROOT, stdout=server_log, stderr=server_log,
+                                  env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONDONTWRITEBYTECODE": "1"})
+        processes.append(server)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            lines = log_path.read_text().splitlines()
+            ready = next((line for line in lines if line.startswith("READY ")), None)
+            if ready:
+                base = json.loads(ready[6:])["origin"]
+                return base, json.load(urllib.request.urlopen(base + "/__fixture/info/"))
+            if server.poll() is not None:
+                raise RuntimeError("Fixture failed: " + "\n".join(lines))
+            time.sleep(.1)
+        raise RuntimeError("Disposable fixture startup deadline")
+
     try:
         with tempfile.TemporaryDirectory(prefix="jth-ui01-profile-") as temporary, ExitStack() as cleanup:
-            server_log = open(artifacts / "fixture.log", "wb")
-            handles.append(server_log)
-            server = subprocess.Popen([sys.executable, "-B", str(ROOT / "tests/frontend/serve_template_uiux.py")],
-                                      cwd=ROOT, stdout=server_log, stderr=server_log,
-                                      env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONDONTWRITEBYTECODE": "1"})
-            processes.append(server)
-            deadline = time.monotonic() + 30
-            origin = None
-            while time.monotonic() < deadline:
-                lines = (artifacts / "fixture.log").read_text().splitlines()
-                ready = next((line for line in lines if line.startswith("READY ")), None)
-                if ready:
-                    origin = json.loads(ready[6:])["origin"]
-                    break
-                if server.poll() is not None:
-                    raise RuntimeError("Fixture failed: " + "\n".join(lines))
-                time.sleep(.1)
-            if not origin:
-                raise RuntimeError("Disposable fixture startup deadline")
-            info = json.load(urllib.request.urlopen(origin + "/__fixture/info/"))
+            origin, info = start_fixture()
             profile = Path(temporary)
             chrome_log = open(artifacts / "chrome.log", "wb")
             handles.append(chrome_log)
@@ -244,7 +245,7 @@ def main():
             first.navigate(url)
             check("Pipeline and shared landmarks render", "!!document.querySelector('#main-content .split') && !!document.querySelector('[aria-label=Breadcrumb]')", first)
             check("Only owned workspace links are present", "!document.body.innerText.includes('PRIVATE EXCLUDED') && document.querySelectorAll('#workspace-panel a').length===" + str(info['owned_workspace_count']), first)
-            check("Account has one existing sign-out action and no unsupported destinations", "document.querySelectorAll('form[action=\"/app/sign-out/\"]').length===1 && !document.querySelector('a[href*=\"/account/\"]') && !document.body.innerText.includes('Coming soon')", first)
+            check("Account has supported profile/preferences links and one existing sign-out action", "document.querySelectorAll('#account-panel a[href^=\"/app/account/\"]').length===2 && !!document.querySelector('#account-panel a[href^=\"/app/account/profile/\"]') && !!document.querySelector('#account-panel a[href^=\"/app/account/preferences/\"]') && document.querySelectorAll('form[action=\"/app/sign-out/\"]').length===1 && !document.querySelector('a[href*=\"/account/security/\"]')", first)
             shot(first, "desktop-light")
             first.evaluate("document.querySelector('#account-trigger').focus()")
             first.key("Enter")
@@ -501,6 +502,72 @@ def main():
             first.wait("document.readyState==='complete' && !!document.querySelector('[role=alert]')")
             check("Feedback is announced and escaped", "document.querySelector('[role=alert]').textContent.includes('<script>') && !document.querySelector('.shell-messages script') && !!document.querySelector('.shell-message[role=status]')", first)
 
+            profile_url = origin + f"/app/account/profile/?workspace={info['workspace']}"
+            preferences_url = origin + f"/app/account/preferences/?workspace={info['workspace']}"
+            viewport(first, 1440)
+            first.evaluate("document.querySelector('#account-trigger').focus()")
+            first.key("Enter")
+            first.wait("document.activeElement.matches('#account-panel a[href*=\"/profile/\"]')")
+            first.key("Enter")
+            first.wait("document.readyState==='complete' && location.pathname==='/app/account/profile/'")
+            check("Keyboard account-menu link opens own read-only profile with workspace context",
+                  "document.querySelector('h1').textContent==='My profile' && document.querySelector('dl').textContent.includes('demo@example.test') && document.querySelector('dl').textContent.includes('ui01-demo') && new URLSearchParams(location.search).get('workspace')===" + json.dumps(str(info['workspace'])), first)
+            check("Profile excludes other accounts and editing capabilities",
+                  "!document.body.innerText.includes('PRIVATE EXCLUDED') && !document.querySelector('input[name=email],input[name=password],input[type=text]') && document.querySelectorAll('form').length===1", first)
+            first.click('#account-trigger')
+            first.click('[data-theme-set="light"]')
+            first.key('Escape')
+            shot(first, 'ui03-desktop-profile-light', required='innerWidth===1440 && innerHeight===1000')
+            first.click('#account-trigger')
+            first.click('#account-panel a[href*="/preferences/"]')
+            first.wait("document.readyState==='complete' && location.pathname==='/app/account/preferences/'")
+            check("Preferences names browser-local theme choices and current page",
+                  "document.querySelector('.tog [aria-current=page]').textContent==='Preferences' && document.querySelectorAll('input[name=page-theme]').length===3 && document.body.innerText.includes('saved in this browser')", first)
+            for theme in ('dark', 'light', 'system'):
+                first.click(f'input[name=page-theme][value={theme}]')
+                check('Preferences applies and synchronizes ' + theme + ' controls',
+                      "document.documentElement.dataset.themePreference===" + json.dumps(theme) + " && [...document.querySelectorAll('[data-theme-set=" + theme + "]')].every(e=>e.checked)", first)
+                first.navigate(preferences_url)
+                check('Preferences persists ' + theme + ' across reload',
+                      "document.querySelector('input[name=page-theme][value=" + theme + "]').checked && localStorage.getItem('jth-theme')===" + json.dumps(theme), first)
+            first.command('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-color-scheme', 'value': 'light'}]})
+            first.wait("document.documentElement.dataset.theme==='light'")
+            first.command('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-color-scheme', 'value': 'dark'}]})
+            first.wait("document.documentElement.dataset.theme==='dark'")
+            check('Preferences System follows live device appearance', "document.querySelector('input[name=page-theme][value=system]').checked", first)
+            second.wait("document.documentElement.dataset.themePreference==='system'")
+            check('Preferences updates another tab without changing its workspace', "document.body.innerText.includes('SECOND WORKSPACE ONLY')", second)
+            first.evaluate("document.querySelector('input[name=page-theme][value=system]').focus()")
+            first.key('ArrowRight')
+            check('Preferences radio choices support keyboard arrows', "document.querySelector('input[name=page-theme][value=light]').checked && document.documentElement.dataset.theme==='light'", first)
+            shot(first, 'ui03-desktop-preferences-light', required='innerWidth===1440 && innerHeight===1000')
+            first.click('input[name=page-theme][value=dark]')
+            shot(first, 'ui03-desktop-preferences-dark', required='innerWidth===1440 && innerHeight===1000')
+            first.navigate(profile_url)
+            shot(first, 'ui03-desktop-profile-dark', required='innerWidth===1440 && innerHeight===1000')
+            viewport(first, 390, 844)
+            for page, target in [('profile', profile_url), ('preferences', preferences_url)]:
+                first.navigate(target)
+                check('Mobile ' + page + ' has no horizontal overflow', "document.documentElement.scrollWidth<=innerWidth", first)
+                shot(first, 'ui03-mobile-' + page + '-dark')
+            first.click('input[name=page-theme][value=light]')
+            shot(first, 'ui03-mobile-preferences-light')
+            first.navigate(profile_url)
+            shot(first, 'ui03-mobile-profile-light')
+            first.click('#mobile-nav-toggle')
+            check('Account pages reuse the accessible mobile drawer', "document.querySelector('#app-main').inert && document.querySelector('#app-sidebar').getAttribute('aria-modal')==='true'", first)
+            first.key('Escape')
+            check('Account drawer Escape restores header focus', "document.activeElement.id==='mobile-nav-toggle' && !document.querySelector('#app-main').inert", first)
+            first.click('#account-trigger')
+            first.key('Escape')
+            check('Account page menu Escape restores avatar focus', "document.activeElement.id==='account-trigger' && !document.querySelector('.account-disclosure').open", first)
+            check('Account pages reject authenticated writes using valid CSRF',
+                  "(async()=>{let c=await(await fetch('/api/auth/csrf')).json();for(let p of ['/app/account/profile/','/app/account/preferences/']){let r=await fetch(p,{method:'POST',headers:{'X-CSRFToken':c.csrfToken,'Content-Type':'application/json'},body:JSON.stringify({email:'changed@example.test',theme:'dark'})});if(r.status!==405)return false}return(await(await fetch('/api/auth/me')).json()).username==='ui01-demo'})()", first)
+            check('Foreign workspace is refused on both account pages',
+                  "Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p+'?workspace=" + str(info['private']) + "').then(r=>r.status===404))).then(x=>x.every(Boolean))", first)
+            first.navigate(url)
+            check('Returning from account pages preserves existing Pipeline functionality', "!!document.querySelector('.split') && document.body.innerText.includes('Northstar Analytics') && !!document.querySelector('form[action$=\"/follow-up/\"]')", first)
+
             restricted = tab()
             viewport(restricted, 1440)
             restricted.command("Page.addScriptToEvaluateOnNewDocument", {"source": "Storage.prototype.getItem=function(){throw new Error('fixture storage blocked')};Storage.prototype.setItem=function(){throw new Error('fixture storage blocked')}"})
@@ -508,22 +575,52 @@ def main():
             restricted.click("#account-trigger")
             restricted.click('[data-theme-set="light"]')
             check("Shell works when browser storage is unavailable", "document.documentElement.dataset.theme==='light' && document.querySelector('.account-disclosure').open", restricted)
+            restricted.navigate(preferences_url)
+            restricted.click('input[name=page-theme][value=dark]')
+            check('Preferences remains usable when browser storage is unavailable', "document.documentElement.dataset.theme==='dark' && document.querySelector('input[name=page-theme][value=dark]').checked", restricted)
             no_script = tab()
             viewport(no_script, 1440)
             no_script.command("Emulation.setScriptExecutionDisabled", {"value": True})
             no_script.navigate(url)
             no_script.click("#workspace-trigger")
             check("Native workspace disclosure remains usable without JavaScript", "document.querySelector('.workspace-disclosure').open && !!document.querySelector('#workspace-panel a[href]')", no_script)
+            no_script.navigate(preferences_url)
+            check('Preferences honestly explains JavaScript requirement without a write action', "document.body.innerText.includes('Enable JavaScript') && document.querySelectorAll('form').length===1", no_script)
 
             check("Sign out without CSRF is still rejected", "fetch('/app/sign-out/',{method:'POST'}).then(r=>r.status===403)", first)
             first.click("#account-trigger")
             first.click(".sign-out")
             first.wait("location.pathname==='/' && document.body.innerText.includes('signed-out fixture')")
             check("Existing account sign-out ends the session", "fetch('/app/').then(r=>r.url.endsWith('/?next=/app/'))", first)
+            check('Anonymous account requests redirect to existing sign-in', "Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>new URL(r.url).pathname==='/'))).then(x=>x.every(Boolean))", first)
             login(first, "ui01-empty")
             first.navigate(origin + "/app/")
             check("No-workspace page renders shell without creating data", "document.body.innerText.includes('No tracker yet') && document.querySelectorAll('#workspace-panel a').length===0 && !document.querySelector('a[href*=\"/app/w/\"]')", first)
             shot(first, "mobile-no-workspace")
+            first.navigate(origin + '/app/account/profile/')
+            check('Account pages work for users without a workspace', "document.querySelector('dl').textContent.includes('ui01-empty') && !document.querySelector('a[href*=\"/app/w/\"]')", first)
+            login(first, 'ui01-private')
+            first.navigate(origin + '/app/account/profile/')
+            check('Changing account does not expose previous identity or workspaces', "document.querySelector('dl').textContent.includes('ui01-private') && !document.body.innerText.includes('demo@example.test') && !document.body.innerText.includes('2026 Job Search')", first)
+
+            mfa_origin, mfa_info = start_fixture('fixture-mfa', ('--mfa-required',))
+            guarded = tab()
+            viewport(guarded, 1440)
+            guarded.navigate(mfa_origin + '/')
+
+            def mfa_post(path, body):
+                return guarded.evaluate("(async()=>{let c=await(await fetch('/api/auth/csrf')).json();let r=await fetch(" + json.dumps(path) + ",{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':c.csrfToken},body:JSON.stringify(" + json.dumps(body) + ")});return {status:r.status,body:r.status===204?null:await r.json()}})()")
+
+            pending = mfa_post('/api/auth/login', {'username': mfa_info['mfa_user'], 'password': 'disposable-ui01-password'})
+            check('Existing second-factor flow leaves account pages inaccessible',
+                  json.dumps(pending['status'] == 200 and pending['body'].get('mfa_required') is True) + " && Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>new URL(r.url).pathname==='/'))).then(x=>x.every(Boolean))", guarded)
+            verified = mfa_post('/api/auth/mfa/verify', {'code': mfa_info['recovery_code']})
+            check('Existing MFA completion admits account pages',
+                  json.dumps(verified['status'] == 200) + " && Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>r.status===200&&new URL(r.url).pathname===p))).then(x=>x.every(Boolean))", guarded)
+            mfa_post('/api/auth/logout', {})
+            enrollment = mfa_post('/api/auth/login', {'username': 'ui01-demo', 'password': 'disposable-ui01-password'})
+            check('Enrollment-required session cannot read account pages',
+                  json.dumps(enrollment['status'] == 200 and enrollment['body'].get('mfa_enrollment_required') is True) + " && Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>new URL(r.url).pathname==='/'))).then(x=>x.every(Boolean))", guarded)
             check("No uncaught JavaScript errors in enhanced fixture tabs", json.dumps(not any(b.exceptions for b in browsers)), first)
             print(f"TOTAL {len(results)} PASS {sum(r['passed'] for r in results)}", flush=True)
     finally:
