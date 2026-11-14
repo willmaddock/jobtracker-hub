@@ -14,8 +14,10 @@ the full breakdown of what's ported vs. deferred to Phase 10).
 """
 from __future__ import annotations
 
+from django.conf import settings
 from rest_framework import serializers
 
+from . import mfa_session
 from .models import User, Workspace
 
 
@@ -43,6 +45,15 @@ class WorkspaceWriteSerializer(serializers.ModelSerializer):
         return value
 
 
+class AuthIdentitySerializer(serializers.ModelSerializer):
+    """Identity needed to finish authentication, without resolving workspace records."""
+
+    class Meta:
+        model = User
+        fields = ["id", "username", "email"]
+        read_only_fields = fields
+
+
 class UserSerializer(serializers.ModelSerializer):
     workspaces = WorkspaceSerializer(many=True, read_only=True)
 
@@ -50,6 +61,19 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = ["id", "username", "email", "workspaces"]
         read_only_fields = fields
+
+
+def authentication_user_data(request, user, *, enrollment_required=False):
+    """Choose response fields from existing server policy; never change authentication.
+
+    Presence of any pending marker restricts this response, even if its contents
+    are invalid or contradict a verified marker. Do not resolve/clean up pending
+    state here. Optional-MFA sessions without an attempt retain their full payload.
+    """
+    restricted = (enrollment_required or mfa_session.PENDING_KEY in request.session
+                  or (settings.MFA_REQUIRED and not mfa_session.is_verified(request)))
+    serializer = AuthIdentitySerializer if restricted else UserSerializer
+    return serializer(user).data
 
 
 class LoginSerializer(serializers.Serializer):

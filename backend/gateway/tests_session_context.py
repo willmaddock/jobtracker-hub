@@ -11,11 +11,13 @@ from django.core import signing
 from django.core import mail
 from django.http import HttpResponse
 from django.core.cache import cache
+from django.db import connection
 from django.test import TestCase, Client, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import include, path
 
 from accounts import totp
-from accounts.models import EmailCode, MfaDevice, PasskeyCredential
+from accounts.models import EmailCode, MfaDevice, PasskeyCredential, Workspace
 from accounts.tests_mfa_login import make_enrolled
 from accounts.tests_passkeys import CRED_ID, REGISTRATION, verified_registration
 from core.frontend import index as ordinary_index
@@ -62,6 +64,105 @@ class ContextTests(TestCase):
         r = self.post("/api/auth/login", {"username": username, "password": PW})
         self.assertEqual(r.status_code, 200, r.content)
         return self.state()
+
+    @override_settings(MFA_REQUIRED=True)
+    def test_enrollment_password_and_me_withhold_workspaces_without_changing_context(self):
+        workspace = Workspace.objects.create(owner=self.a, name='PRIVATE A metadata')
+        Workspace.objects.create(owner=self.b, name='PRIVATE B metadata')
+        with CaptureQueriesContext(connection) as queries:
+            response = self.post('/api/auth/login', {'username': self.a.username, 'password': PW})
+            self.assertEqual(response.json(), {'id': self.a.pk, 'username': self.a.username, 'email': self.a.email,
+                                               'mfa_enrollment_required': True})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse([q['sql'] for q in queries if Workspace._meta.db_table in q['sql'].lower()])
+        before = self.state()
+        self.assertEqual((before['p'], before['a']), ('enrollment', str(self.a.pk)))
+        session = dict(self.client.session)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get('/api/auth/me')
+            self.assertEqual(response.json(), {'id': self.a.pk, 'username': self.a.username, 'email': self.a.email})
+        self.assertFalse([q['sql'] for q in queries if Workspace._meta.db_table in q['sql'].lower()])
+        self.assertEqual((response.status_code, response[ctx.HEADER]), (200, self.binding))
+        self.assertEqual((self.state(), dict(self.client.session)), (before, session))
+        self.assertEqual(self.client.get('/api/workspaces/').status_code, 403)
+        begin = self.post('/api/auth/mfa/enroll/begin')
+        done = self.post('/api/auth/mfa/enroll/confirm', {'code': totp.totp_at(begin.json()['secret'], time.time())})
+        self.assertEqual((done.status_code, set(done.json())), (200, {'recovery_codes'}))
+        self.assertEqual([w['id'] for w in self.client.get('/api/auth/me').json()['workspaces']], [workspace.pk])
+        self.assertEqual((self.state()['p'], self.state()['g']), ('verified', before['g']))
+
+    @override_settings(MFA_REQUIRED=True, EMAIL_SIGNIN_ENABLED=True, EMAIL_SIGNUP_OPEN=False,
+                       EMAIL_SIGNIN_SATISFIES_MFA=False, MFA_EMAIL_FROM='no-reply@example.test')
+    def test_email_enrollment_withholds_workspaces_and_retains_primary_progression(self):
+        self.a.email = 'a@example.test'
+        self.a.save(update_fields=['email'])
+        Workspace.objects.create(owner=self.a, name='PRIVATE email metadata')
+        self.assertEqual(self.post('/api/auth/email/start', {'email': self.a.email}).status_code, 200)
+        code = re.search(r'code is (\d{6})', mail.outbox[-1].body).group(1)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.post('/api/auth/email/verify', {'email': self.a.email, 'code': code})
+            self.assertEqual(response.json(), {'id': self.a.pk, 'username': self.a.username, 'email': self.a.email,
+                                               'mfa_enrollment_required': True, 'new_account': False})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse([q['sql'] for q in queries if Workspace._meta.db_table in q['sql'].lower()])
+        self.assertEqual((self.state()['p'], self.state()['a']), ('enrollment', str(self.a.pk)))
+        self.assertEqual(set(self.client.get('/api/auth/me').json()), {'id', 'username', 'email'})
+        self.assertEqual(self.client.get('/api/workspaces/').status_code, 403)
+
+    @override_settings(MFA_REQUIRED=True, ROOT_URLCONF='gateway.tests_forms')
+    def test_native_admin_verification_required_me_is_identity_only(self):
+        user, _, recovery = make_enrolled('native-metadata')
+        user.is_staff = True
+        user.save(update_fields=['is_staff'])
+        workspace = Workspace.objects.create(owner=user, name='PRIVATE admin metadata')
+        self.assertEqual(self.client.get('/admin/login/').status_code, 200)
+        csrf = self.client.cookies['csrftoken'].value
+        response = self.client.post('/admin/login/', {'username': user.username, 'password': PW, 'next': '/admin/'},
+                                    HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(response.status_code, 302)
+        state = self.bootstrap()
+        self.assertEqual((state['p'], state['a']), ('mfa', str(user.pk)))
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get('/api/auth/me')
+            self.assertEqual(response.json(), {'id': user.pk, 'username': user.username, 'email': user.email})
+        self.assertEqual((response.status_code, response[ctx.HEADER]), (200, self.binding))
+        self.assertFalse([q['sql'] for q in queries if Workspace._meta.db_table in q['sql'].lower()])
+        self.assertEqual(self.client.get(f'/app/w/{workspace.pk}/pipeline/').status_code, 302)
+        done = self.post('/api/auth/mfa/verify', {'code': recovery[0]})
+        self.assertEqual(done.status_code, 200)
+        self.assertEqual([w['id'] for w in done.json()['workspaces']], [workspace.pk])
+
+    @override_settings(MFA_REQUIRED=True)
+    def test_pending_switch_and_invalid_markers_never_disclose_prior_workspaces(self):
+        a, _, codes = make_enrolled('metadata-A')
+        b, _, b_codes = make_enrolled('metadata-B')
+        Workspace.objects.create(owner=a, name='PRIVATE prior A workspace')
+        b_workspace = Workspace.objects.create(owner=b, name='PRIVATE B workspace')
+        self.login(a.username)
+        self.assertEqual(self.post('/api/auth/mfa/verify', {'code': codes[0]}).status_code, 200)
+        previous = self.binding
+        self.login(b.username)
+        original = dict(self.client.session['mfa_pending'])
+        self.assertEqual((self.state()['p'], self.state()['a']), ('pending', str(b.pk)))
+        self.assertEqual(self.client.get('/api/auth/me', HTTP_X_JTH_CONTEXT=previous).status_code, 409)
+        for marker in (original, {**original, 'ts': int(time.time()) - 301}, {'uid': b.pk}, None):
+            with self.subTest(marker=marker):
+                session = self.client.session
+                session['mfa_pending'] = marker
+                session.save()
+                with CaptureQueriesContext(connection) as queries:
+                    response = self.client.get('/api/auth/me')
+                    self.assertEqual(set(response.json()), {'code', 'detail'})
+                self.assertIn(response.status_code, (401, 409))
+                self.assertNotIn('PRIVATE', response.content.decode())
+                self.assertFalse([q['sql'] for q in queries if Workspace._meta.db_table in q['sql'].lower()])
+                self.assertEqual(self.client.session['mfa_pending'], marker)
+        session = self.client.session
+        session['mfa_pending'] = original
+        session.save()
+        done = self.post('/api/auth/mfa/verify', {'code': b_codes[0]})
+        self.assertEqual(done.status_code, 200)
+        self.assertEqual([w['id'] for w in done.json()['workspaces']], [b_workspace.pk])
 
     def test_bootstrap_has_no_authentication_authority(self):
         self.assertEqual(self.state()["p"], "anonymous")
@@ -178,10 +279,12 @@ class ContextTests(TestCase):
     @override_settings(MFA_REQUIRED=True)
     def test_TOTP_completion_retains_attempt_generation(self):
         user, secret, _ = make_enrolled(); state = self.login(user.username)
+        workspace = Workspace.objects.create(owner=user, name='Verified TOTP workspace')
         self.assertEqual((state["p"], state["a"]), ("pending", str(user.pk)))
         self.assertEqual(self.client.get("/api/account/passkeys/").status_code, 403)
         r = self.post("/api/auth/mfa/verify", {"code": totp.totp_at(secret, time.time())})
         self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual([w['id'] for w in r.json()['workspaces']], [workspace.pk])
         self.assertEqual((self.state()["g"], self.state()["p"]), (state["g"], "verified"))
 
     @override_settings(MFA_REQUIRED=True)
@@ -244,6 +347,7 @@ class ContextTests(TestCase):
         from django.utils import timezone
         from datetime import timedelta
         user, _, recovery = make_enrolled()
+        workspace = Workspace.objects.create(owner=user, name='Verified emailed-MFA workspace')
         user.email = "alice@example.test"; user.save(update_fields=["email"])
         self.login(user.username)
         self.assertEqual(self.post("/api/auth/mfa/verify", {"code": recovery[0]}).status_code, 200)
@@ -255,6 +359,7 @@ class ContextTests(TestCase):
         self.assertEqual(self.post("/api/auth/mfa/email/send").status_code, 200)
         r = self.post("/api/auth/mfa/email/verify", {"code": last_code()})
         self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual([w['id'] for w in r.json()['workspaces']], [workspace.pk])
         self.assertEqual((self.state()["g"], self.state()["p"]), (state["g"], "verified"))
 
     @override_settings(EMAIL_SIGNIN_ENABLED=True, EMAIL_SIGNUP_OPEN=False, MFA_EMAIL_CODES_ENABLED=True,
@@ -376,6 +481,7 @@ class ContextTests(TestCase):
     @override_settings(EMAIL_SIGNIN_ENABLED=True, EMAIL_SIGNUP_OPEN=False)
     def test_email_primary_retains_passkey_completion_and_pending_logout(self):
         user, _, _ = make_enrolled('email-passkey')
+        workspace = Workspace.objects.create(owner=user, name='Verified passkey workspace')
         user.email = 'passkey@example.test'
         user.save(update_fields=['email'])
         device = MfaDevice.objects.get(user=user)
@@ -389,6 +495,7 @@ class ContextTests(TestCase):
         with mock.patch('accounts.passkeys._verify_authentication', return_value=SimpleNamespace(new_sign_count=4)):
             done = self.post('/api/auth/mfa/passkey/verify', {'credential': REGISTRATION})
         self.assertEqual(done.status_code, 200, done.content)
+        self.assertEqual([w['id'] for w in done.json()['workspaces']], [workspace.pk])
         self.assertEqual((self.state()['g'], self.state()['p']), (state['g'], 'verified'))
         self.assertNotIn('mfa_pending', self.client.session)
         self.assertEqual(self.post('/api/auth/logout').status_code, 204)

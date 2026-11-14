@@ -1,5 +1,73 @@
 # Django migration: current status
 
+## SEC-AUTH-02 — restricted authentication workspace metadata — 2026-11-14
+
+Implemented, uncommitted and awaiting review on `feature/django-templates-uiux` from
+`8ca0c417518c4cc89bcd4f5b07b45dc565066d77`. UI-01 through UI-03, AUTH-01.1 through
+AUTH-01.3 and SEC-AUTH-01 remain committed ancestors. Django templates remain the
+hosted-product direction; React/FastAPI remains the functional reference and fallback.
+AUTH-02 remains on hold. The sections below are historical checkpoint records.
+
+Root cause: enrollment-required primary responses and `/api/auth/me` used the full user
+serializer, including owned workspace IDs, names, creation timestamps and calendar
+timezones. Authentication routes intentionally remain open for MFA progression, so
+product-route enforcement did not remove that metadata from authentication responses.
+
+A dedicated identity serializer and shared server-side response selector now omit
+`workspaces` entirely from restricted successful responses, preserving `id`, `username`,
+`email` and existing progression flags. Any pending-marker presence restricts the payload,
+including expired, malformed, contradictory or cross-account state. Mandatory MFA uses
+the existing strict verification marker; explicit enrollment-required responses always
+withhold workspaces. Optional-MFA sessions without pending attempts retain existing
+payloads and access semantics. Complete-session responses, including policy-approved
+primary-email completion and all supported second factors, retain authorized metadata.
+
+The selector chooses identity serialization before any workspace lookup. It does not
+resolve/clean up pending attempts, modify sessions, rotate/extend authentication, change
+verification policy or consult AUTH-01.2 presentation state. Existing gateway admission,
+phase/actor/context/lineage/generation and SEC-AUTH-01 provenance enforcement remain
+authoritative. Protected application-route access is unchanged.
+
+Fresh verification using disposable SQLite databases/media, synthetic accounts,
+in-memory mail and temporary Chrome profiles (no real tracker data or SMTP):
+
+- Four boundary regressions failed before production changes because restricted
+  responses included workspaces; all pass after correction. Twelve new test methods
+  plus strengthened existing assertions cover metadata withholding and compatibility.
+- Focused account/security, gateway context/lineage and presentation regressions:
+  **240 run, 238 passed, two PostgreSQL-only skips**. This focused run used temporary
+  test-only fast password hashing; both complete suites below used repository isolated
+  settings and their normal password hashers.
+- Complete ordinary Django (`accounts applications core documents email_sync postings web`),
+  including the complete account and web suites: **1,645 run, 1,632 passed, 13 PostgreSQL-only skips**.
+- Complete gateway Django: **119 run, 117 passed, two PostgreSQL-only skips**.
+- Existing gateway Chromium security harness: **83 passed**, including genuine React
+  enrollment, recovery acknowledgement/re-login, native forms, lineage and DOCX defenses.
+- Existing template Chromium harness: **145 passed**, including Pipeline, account pages,
+  query/workspace isolation, responsive views, themes and existing MFA restrictions.
+- Existing frontend JavaScript/authentication regressions: **145 passed**, none skipped.
+- Repository-wide Ruff and `git diff --check`: **passed**.
+
+Query-capture tests verify no workspace-table access for restricted HTTP responses;
+direct selector tests require zero queries, prohibit full serialization/pending resolution
+and preserve session contents, key and modification state. Verified TOTP, recovery,
+eligible emailed MFA, passkey and enrollment completion retain owned metadata and reject
+foreign workspace access. Optional-policy and primary-email exceptions remain covered.
+
+Limitations: PostgreSQL concurrency/row locks, real SMTP, distributed-cache throttling,
+physical WebAuthn and production deployment remain unverified. Chromium does not establish
+Safari/Firefox compatibility or assistive-technology validation. Consumers outside this
+repository must tolerate the approved omission in restricted responses. SEC-AUTH-01 still
+requires fresh eligible password authentication when trustworthy emailed-MFA provenance
+is absent. Historical totals below are not fresh verification for this correction.
+
+Only the eight approved files changed: three account production modules, three account
+test modules, gateway context tests and this status file. Gateway production/middleware,
+UI source, authentication services/policies, DOCX protections, Pipeline business logic,
+models/migrations, dependencies and CI are unchanged. Protected branches are unchanged.
+No staging, commit, push, merge, rebase, branch switch, AUTH-02 implementation or separate
+gateway tracker-context safeguard is included.
+
 ## SEC-AUTH-01 — primary-method enforcement for emailed MFA — 2026-11-14
 
 Implemented, uncommitted and awaiting review on `feature/django-templates-uiux` from

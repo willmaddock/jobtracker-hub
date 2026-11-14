@@ -20,7 +20,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import email_signin, mfa, mfa_session, passkeys
-from .serializers import UserSerializer
+from .serializers import UserSerializer, authentication_user_data
 from .throttles import EmailSignInThrottle
 from .views import _complete_login, _mfa_error
 
@@ -109,6 +109,7 @@ class SignInVerifyView(APIView):
         if settings.MFA_REQUIRED and not getattr(settings, "EMAIL_SIGNIN_SATISFIES_MFA", False):
             mfa_session.clear_pending(request)
             login(request, user)
-            return Response({**UserSerializer(user).data, "mfa_enrollment_required": True, "new_account": created})
+            return Response({**authentication_user_data(request, user, enrollment_required=True),
+                             "mfa_enrollment_required": True, "new_account": created})
         _complete_login(request, user)
         return Response({**UserSerializer(user).data, "mfa_method": "email_signin", "new_account": created})

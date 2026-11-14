@@ -4,11 +4,13 @@ from unittest import mock
 
 from django.contrib.sessions.models import Session
 from django.core.cache import cache
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
 from . import mfa, totp
-from .models import MfaDevice, User
+from .models import MfaDevice, User, Workspace
 
 PW = "pw123456"
 
@@ -234,6 +236,57 @@ class TwoStepLoginTests(HttpMixin, TestCase):
 class EnforcementTests(HttpMixin, TestCase):
     def setUp(self):
         self.client = APIClient(enforce_csrf_checks=True)
+
+    def test_password_enrollment_response_withholds_workspaces_until_confirmation(self):
+        user = User.objects.create_user('enrollment-metadata', email='enroll@example.test', password=PW)
+        workspace = Workspace.objects.create(owner=user, name='PRIVATE before enrollment')
+        with CaptureQueriesContext(connection) as queries:
+            response = self.login(user.username)
+            self.assertEqual(response.json(), {'id': user.pk, 'username': user.username, 'email': user.email,
+                                               'mfa_enrollment_required': True})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse([q['sql'] for q in queries if Workspace._meta.db_table in q['sql'].lower()])
+        self.assertEqual(set(self.client.get('/api/auth/me').json()), {'id', 'username', 'email'})
+        begun = self.post('/api/auth/mfa/enroll/begin')
+        self.assertEqual(set(begun.json()), {'secret', 'otpauth_uri', 'qr_svg'})
+        done = self.post('/api/auth/mfa/enroll/confirm', {'code': self.code_now(begun.json()['secret'])})
+        self.assertEqual((done.status_code, set(done.json())), (200, {'recovery_codes'}))
+        self.assertEqual([w['id'] for w in self.client.get('/api/auth/me').json()['workspaces']], [workspace.pk])
+
+    def test_account_switch_pending_and_expired_me_never_returns_previous_workspaces(self):
+        a, _, a_codes = make_enrolled('metadata-A')
+        b, _, b_codes = make_enrolled('metadata-B')
+        a_workspace = Workspace.objects.create(owner=a, name='PRIVATE A workspace')
+        b_workspace = Workspace.objects.create(owner=b, name='PRIVATE B workspace')
+        for index, required in enumerate((True, False)):
+            with self.subTest(required=required), override_settings(MFA_REQUIRED=required):
+                self.client = APIClient(enforce_csrf_checks=True)
+                self.login(a.username)
+                self.assertEqual(self.post('/api/auth/mfa/verify', {'code': a_codes[index]}).status_code, 200)
+                pending = self.login(b.username)
+                self.assertEqual(set(pending.json()), {'mfa_required', 'passkey_available', 'email_code_available'})
+                original = dict(self.client.session['mfa_pending'])
+                for marker in (original, {**original, 'ts': int(time.time()) - 301}, {'uid': b.pk}):
+                    session = self.client.session
+                    session['mfa_pending'] = marker
+                    session.save()
+                    with CaptureQueriesContext(connection) as queries:
+                        response = self.client.get('/api/auth/me')
+                        self.assertEqual(response.json(), {'id': a.pk, 'username': a.username, 'email': a.email})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertFalse([q['sql'] for q in queries if Workspace._meta.db_table in q['sql'].lower()])
+                    self.assertEqual(self.client.session['mfa_pending'], marker)
+                # Retain the current ordinary-mode access policy, independently of response shaping.
+                access = self.client.get('/api/workspaces/')
+                self.assertEqual(access.status_code, 403 if required else 200)
+                if not required:
+                    self.assertEqual([w['id'] for w in access.json()], [a_workspace.pk])
+                session = self.client.session
+                session['mfa_pending'] = original
+                session.save()
+                done = self.post('/api/auth/mfa/verify', {'code': b_codes[index]})
+                self.assertEqual(done.status_code, 200)
+                self.assertEqual([w['id'] for w in done.json()['workspaces']], [b_workspace.pk])
 
     def test_unenrolled_user_is_restricted_until_enrolment_completes(self):
         User.objects.create_user(username="newbie", password=PW)

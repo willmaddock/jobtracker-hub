@@ -1,15 +1,23 @@
 """Real cookie sessions and enforced CSRF, isolated by Django's test database."""
 from datetime import timedelta
+from copy import deepcopy
+from types import SimpleNamespace
+from unittest import mock
+import time
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.sessions.models import Session
-from django.test import TestCase
+from django.contrib.sessions.backends.db import SessionStore
+from django.db import connection
+from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework.exceptions import PermissionDenied
 from core.api_errors import api_exception_handler
 from accounts.models import Workspace
+from accounts import mfa_session
 
 
 class AuthContractTests(TestCase):
@@ -201,3 +209,147 @@ class AuthContractTests(TestCase):
         self.assertFalse(Session.objects.filter(session_key=key).exists())
         for name in ('_auth_user_id', 'mfa_pending', 'mfa_verified', 'webauthn_challenge'):
             self.assertNotIn(name, self.client.session)
+
+
+@override_settings(JTH_GATEWAY=False, MFA_REQUIRED=True)
+class RestrictedIdentityTests(TestCase):
+    """Response shaping must not resolve, mutate or authorize authentication state."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user('restricted', email='restricted@example.test', password='fixture')
+        other = get_user_model().objects.create_user('foreign', password='fixture')
+        self.workspace = Workspace.objects.create(owner=self.user, name='PRIVATE owned workspace')
+        Workspace.objects.create(owner=other, name='PRIVATE foreign workspace')
+        self.identity = {'id': self.user.pk, 'username': self.user.username, 'email': self.user.email}
+        self.client = APIClient(enforce_csrf_checks=True)
+        self.client.force_login(self.user)
+
+    def assert_no_workspace_reads(self, queries):
+        self.assertFalse([q['sql'] for q in queries if Workspace._meta.db_table in q['sql'].lower()])
+
+    def test_required_me_is_identity_only_without_workspace_lookup_or_session_change(self):
+        before = dict(self.client.session)
+        key = self.client.session.session_key
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get('/api/auth/me')
+            self.assertEqual((response.status_code, response.json()), (200, self.identity))
+        self.assert_no_workspace_reads(queries)
+        self.assertEqual(dict(self.client.session), before)
+        self.assertEqual(self.client.session.session_key, key)
+        self.assertIn('no-store', response['Cache-Control'])
+        blocked = self.client.get('/api/workspaces/')
+        self.assertEqual((blocked.status_code, blocked.json()['code']), (403, 'mfa_enrollment_required'))
+        self.assertEqual(self.client.get(f'/app/w/{self.workspace.pk}/pipeline/').status_code, 302)
+
+    def test_every_pending_marker_withholds_workspaces_even_with_verified_or_optional_policy(self):
+        now = timezone.now().timestamp()
+        markers = [None, False, '', [], {}, {'uid': self.user.pk},
+                   {'uid': self.user.pk, 'ts': now - 301, 'primary_method': 'password'},
+                   {'uid': self.user.pk, 'ts': now + 60, 'primary_method': 'password'},
+                   {'uid': self.user.pk, 'ts': now, 'primary_method': 'unknown'},
+                   {'uid': self.user.pk + 1000, 'ts': now, 'primary_method': 'password'}]
+        for required in (True, False):
+            for verified in (True, False):
+                for marker in markers:
+                    with self.subTest(required=required, verified=verified, marker=marker), override_settings(MFA_REQUIRED=required):
+                        session = self.client.session
+                        session[mfa_session.PENDING_KEY] = marker
+                        session[mfa_session.VERIFIED_KEY] = verified
+                        session.save()
+                        before = dict(session)
+                        with CaptureQueriesContext(connection) as queries:
+                            response = self.client.get('/api/auth/me')
+                            self.assertEqual((response.status_code, response.json()), (200, self.identity))
+                        self.assert_no_workspace_reads(queries)
+                        self.assertEqual(dict(self.client.session), before)
+
+    def test_only_strict_verification_restores_mandatory_workspace_metadata(self):
+        for marker in (None, False, 'true', 1, {}, True):
+            with self.subTest(verified=marker):
+                session = self.client.session
+                session[mfa_session.VERIFIED_KEY] = marker
+                session.save()
+                response = self.client.get('/api/auth/me')
+                self.assertEqual(response.status_code, 200)
+                body = response.json()
+                if marker is True:
+                    self.assertEqual(set(body), {*self.identity, 'workspaces'})
+                    self.assertEqual([w['id'] for w in body['workspaces']], [self.workspace.pk])
+                    self.assertEqual(set(body['workspaces'][0]), {'id', 'name', 'created_at', 'calendar_timezone'})
+                else:
+                    self.assertEqual(body, self.identity)
+
+    @override_settings(MFA_REQUIRED=False)
+    def test_optional_me_without_pending_preserves_unverified_workspace_access(self):
+        self.assertNotIn(mfa_session.PENDING_KEY, self.client.session)
+        self.assertIsNot(self.client.session.get(mfa_session.VERIFIED_KEY), True)
+        body = self.client.get('/api/auth/me').json()
+        self.assertEqual(set(body), {*self.identity, 'workspaces'})
+        self.assertEqual([w['id'] for w in body['workspaces']], [self.workspace.pk])
+        self.assertEqual(self.client.get('/api/workspaces/').status_code, 200)
+
+    def test_selector_is_read_only_and_never_constructs_full_serializer_when_restricted(self):
+        from accounts.serializers import authentication_user_data
+        for required, values, enrollment_required in (
+            (True, {}, False),
+            (False, {mfa_session.PENDING_KEY: None, mfa_session.VERIFIED_KEY: True}, False),
+            (False, {mfa_session.VERIFIED_KEY: True}, True),
+        ):
+            with self.subTest(required=required, values=values, enrollment_required=enrollment_required):
+                session = SessionStore()
+                session.update(deepcopy(values))
+                session.modified = False
+                request = SimpleNamespace(session=session)
+                with override_settings(MFA_REQUIRED=required), self.assertNumQueries(0), \
+                        mock.patch('accounts.serializers.UserSerializer', side_effect=AssertionError('Workspace serializer used')), \
+                        mock.patch('accounts.mfa_session.pending_user', side_effect=AssertionError('Pending state resolved')):
+                    self.assertEqual(authentication_user_data(request, self.user, enrollment_required=enrollment_required), self.identity)
+                self.assertEqual(dict(session), values)
+                self.assertFalse(session.modified)
+                self.assertIsNone(session.session_key)
+
+    @override_settings(MFA_EMAIL_CODES_ENABLED=True, MFA_EMAIL_FROM='no-reply@example.test',
+                       WEBAUTHN_RP_ID='localhost', WEBAUTHN_ORIGIN='https://localhost:8443')
+    def test_all_supported_second_factors_retain_authorized_workspace_payloads(self):
+        from accounts import totp
+        from accounts.models import MfaDevice, PasskeyCredential
+        from accounts.tests_email_codes import last_code
+        from accounts.tests_mfa_login import make_enrolled
+        from accounts.tests_passkeys import CRED_ID, REGISTRATION
+
+        user, secret, recovery = make_enrolled('complete-factor-metadata')
+        user.email = 'complete@example.test'
+        user.save(update_fields=['email'])
+        workspace = Workspace.objects.create(owner=user, name='Authorized after completion')
+        device = MfaDevice.objects.get(user=user)
+        device.email_codes_address = user.email
+        device.save(update_fields=['email_codes_address'])
+        PasskeyCredential.objects.create(device=device, credential_id=CRED_ID, public_key=b'test', sign_count=3)
+
+        def post(route, data=None):
+            csrf = self.client.get('/api/auth/csrf').json()['csrfToken']
+            return self.client.post(route, data or {}, format='json', HTTP_X_CSRFTOKEN=csrf)
+
+        for factor in ('totp', 'recovery', 'email', 'passkey'):
+            with self.subTest(factor=factor):
+                self.client = APIClient(enforce_csrf_checks=True)
+                pending = post('/api/auth/login', {'username': user.username, 'password': 'pw123456'})
+                self.assertEqual(set(pending.json()), {'mfa_required', 'passkey_available', 'email_code_available'})
+                self.assertEqual(self.client.get('/api/auth/me').status_code, 401)
+                if factor == 'email':
+                    self.assertEqual(post('/api/auth/mfa/email/send').status_code, 200)
+                    done = post('/api/auth/mfa/email/verify', {'code': last_code()})
+                elif factor == 'passkey':
+                    self.assertEqual(post('/api/auth/mfa/passkey/options').status_code, 200)
+                    with mock.patch('accounts.passkeys._verify_authentication', return_value=SimpleNamespace(new_sign_count=4)):
+                        done = post('/api/auth/mfa/passkey/verify', {'credential': REGISTRATION})
+                else:
+                    code = totp.totp_at(secret, time.time()) if factor == 'totp' else recovery[0]
+                    done = post('/api/auth/mfa/verify', {'code': code})
+                self.assertEqual(done.status_code, 200)
+                self.assertEqual(set(done.json()), {'id', 'username', 'email', 'workspaces', 'mfa_method', 'recovery_codes_remaining'})
+                self.assertEqual((done.json()['id'], done.json()['mfa_method']), (user.pk, factor))
+                self.assertEqual([w['id'] for w in done.json()['workspaces']], [workspace.pk])
+                self.assertEqual([w['id'] for w in self.client.get('/api/auth/me').json()['workspaces']], [workspace.pk])
+                self.assertEqual(self.client.get(f'/app/w/{workspace.pk}/pipeline/').status_code, 200)
+                self.assertEqual(self.client.get(f'/app/w/{self.workspace.pk}/pipeline/').status_code, 404)

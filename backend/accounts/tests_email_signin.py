@@ -7,7 +7,9 @@ from unittest import mock
 from django.core import mail
 from django.core.cache import cache
 from django.contrib.sessions.models import Session
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -236,6 +238,10 @@ class MfaRequiredTests(Base):
         done = self.sign_in()
         self.assertEqual(done.status_code, 200)
         self.assertNotIn("mfa_enrollment_required", done.json())
+        self.assertEqual(set(done.json()), {'id', 'username', 'email', 'workspaces', 'mfa_method', 'new_account'})
+        self.assertEqual(done.json()['mfa_method'], 'email_signin')
+        self.assertEqual(done.json()['workspaces'], self.client.get('/api/auth/me').json()['workspaces'])
+        self.assertEqual(len(done.json()['workspaces']), 1)
         self.assertEqual(self.client.get("/api/workspaces/").status_code, 200)
 
     @override_settings(EMAIL_SIGNIN_SATISFIES_MFA=False)
@@ -390,15 +396,21 @@ class PrimaryEmailContractTests(Base):
 
     @override_settings(MFA_REQUIRED=True, EMAIL_SIGNIN_SATISFIES_MFA=False)
     def test_primary_email_enrollment_phase_has_identity_but_no_verified_product_access(self):
+        Workspace.objects.create(owner=self.user, name='PRIVATE email enrollment workspace')
         self.start()
-        response = self.verify(last_code())
+        with CaptureQueriesContext(connection) as queries:
+            response = self.verify(last_code())
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(set(response.json()), {'id', 'username', 'email', 'workspaces', 'mfa_enrollment_required', 'new_account'})
+        self.assertEqual(response.json(), {'id': self.user.pk, 'username': self.user.username, 'email': ADDRESS,
+                                           'mfa_enrollment_required': True, 'new_account': False})
+        self.assertFalse([q['sql'] for q in queries if Workspace._meta.db_table in q['sql'].lower()])
         self.assertIs(response.json()['mfa_enrollment_required'], True)
         self.assertEqual(self.client.session['_auth_user_id'], str(self.user.pk))
         self.assertIsNot(self.client.session.get('mfa_verified'), True)
         self.assertNotIn('mfa_pending', self.client.session)
         self.assertEqual(self.client.get('/api/auth/me').status_code, 200)
+        self.assertEqual(self.client.get('/api/auth/me').json(),
+                         {'id': self.user.pk, 'username': self.user.username, 'email': ADDRESS})
         self.assertEqual(self.client.get('/api/auth/mfa/status').json(), {
             'enrolled': False, 'required': True, 'verified': False, 'recovery_codes_remaining': 0,
         })

@@ -65,6 +65,7 @@ from . import email_codes, mfa, mfa_session, passkeys
 from .models import Workspace
 from .serializers import (
     LoginSerializer, MfaCodeSerializer, UserSerializer, WorkspaceSerializer, WorkspaceWriteSerializer,
+    authentication_user_data,
 )
 from .throttles import LoginThrottle, MfaThrottle
 
@@ -108,7 +109,7 @@ class LoginView(APIView):
             })
         mfa_session.clear_pending(request)
         login(request, user)
-        data = UserSerializer(user).data
+        data = authentication_user_data(request, user, enrollment_required=settings.MFA_REQUIRED)
         if settings.MFA_REQUIRED:
             # Signed in but unverified: only enrolment and logout work until a code is confirmed.
             return Response({**data, "mfa_enrollment_required": True})
@@ -125,7 +126,7 @@ class LogoutView(APIView):
 @method_decorator(never_cache, name="dispatch")
 class MeView(APIView):
     def get(self, request):
-        return Response(UserSerializer(request.user).data)
+        return Response(authentication_user_data(request, request.user))
 
 
 class WorkspaceViewSet(
