@@ -3,6 +3,7 @@ from copy import deepcopy
 import json
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 from django.conf import settings
@@ -16,6 +17,8 @@ from django.utils import timezone
 from datetime import timedelta
 from gateway import session_context as ctx, session_lineage as lineage
 from gateway.models import GatewaySessionLineage
+from accounts import mfa, totp
+from accounts.models import MfaDevice
 
 
 @override_settings(JTH_GATEWAY=True, ROOT_URLCONF='gateway.tests_session_context', MFA_REQUIRED=False)
@@ -78,6 +81,55 @@ class LineageTests(TransactionTestCase):
     def test_framework_session_save_failure_rolls_back_authority_and_deletion(self):
         self.assert_rolled_back(mock.patch.object(SessionStore, 'save', side_effect=OperationalError('synthetic session failure')))
 
+    @override_settings(EMAIL_SIGNIN_ENABLED=True, EMAIL_SIGNUP_OPEN=False)
+    def test_failed_method_transition_rolls_back_provenance_with_session_and_lineage(self):
+        user = get_user_model().objects.get(username='A')
+        user.email = 'a@example.test'
+        user.save(update_fields=['email'])
+        secret, _ = mfa.begin_enrollment(user)
+        past = time.time() - 90
+        mfa.confirm_enrollment(user, totp.totp_at(secret, past), now=past)
+        first = self.post(self.client, self.binding)
+        self.assertEqual(first.status_code, 200)
+        self.binding = first[ctx.HEADER]
+        row = self.row()
+        data = Session.objects.get(session_key=row.session_key).get_decoded()
+        self.assertEqual(data['mfa_pending']['primary_method'], 'password')
+        before = (row.generation, row.session_key, data)
+        self.client.raise_request_exception = False
+        for target in (SessionStore, GatewaySessionLineage):
+            with self.subTest(target=target.__name__):
+                csrf = self.client.get('/api/auth/csrf').json()['csrfToken']
+                with mock.patch('accounts.email_signin.verify_code', return_value=(user, False)), \
+                     mock.patch.object(target, 'save', side_effect=OperationalError('synthetic method transition failure')):
+                    result = self.client.post('/api/auth/email/verify', json.dumps({'email': user.email, 'code': '123456'}),
+                        content_type='application/json', HTTP_X_JTH_CONTEXT=self.binding, HTTP_X_CSRFTOKEN=csrf)
+                self.assertGreaterEqual(result.status_code, 500)
+                self.assertNotIn(settings.SESSION_COOKIE_NAME, result.cookies)
+                self.assertNotIn(ctx.cookie_name(), result.cookies)
+                row.refresh_from_db()
+                self.assertEqual((row.generation, row.session_key,
+                    Session.objects.get(session_key=row.session_key).get_decoded()), before)
+                self.assertEqual(self.client.get('/api/gateway/context', HTTP_X_JTH_CONTEXT=self.binding).status_code, 204)
+        # A subsequent successful attempt persists the replacement atomically.
+        csrf = self.client.get('/api/auth/csrf').json()['csrfToken']
+        with mock.patch('accounts.email_signin.verify_code', return_value=(user, False)):
+            result = self.client.post('/api/auth/email/verify', json.dumps({'email': user.email, 'code': '123456'}),
+                content_type='application/json', HTTP_X_JTH_CONTEXT=self.binding, HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(result.status_code, 200)
+        row.refresh_from_db()
+        current = Session.objects.get(session_key=row.session_key).get_decoded()
+        self.assertEqual(row.generation, before[0] + 1)
+        self.assertNotEqual(row.session_key, before[1])
+        self.assertFalse(Session.objects.filter(session_key=before[1]).exists())
+        self.assertEqual(current['mfa_pending']['uid'], user.pk)
+        self.assertEqual(current['mfa_pending']['primary_method'], 'email')
+        self.assertEqual(current[ctx.KEY]['g'], str(row.generation))
+        self.assertEqual(MfaDevice.objects.get(user=user).failed_attempts, 0)
+        stale = self.client.get('/api/gateway/context', HTTP_X_JTH_CONTEXT=self.binding)
+        self.assertEqual((stale.status_code, stale.json()['code']), (409, 'gateway_context_changed'))
+        self.assertNotIn(settings.SESSION_COOKIE_NAME, stale.cookies)
+
     def test_stable_cookie_never_reissued_by_authentication_or_context_checks(self):
         stable = self.client.cookies[ctx.cookie_name()].value
         for name in ('A', 'B', 'A'):
@@ -89,6 +141,34 @@ class LineageTests(TransactionTestCase):
         result = self.client.get('/api/gateway/context', HTTP_X_JTH_CONTEXT=self.binding)
         self.assertEqual(result.status_code, 204)
         self.assertNotIn(settings.SESSION_COOKIE_NAME, result.cookies)
+
+    def test_restart_clears_pending_provenance_and_cannot_adopt_delayed_cookie(self):
+        user = get_user_model().objects.get(username='A')
+        secret, _ = mfa.begin_enrollment(user)
+        past = time.time() - 90
+        mfa.confirm_enrollment(user, totp.totp_at(secret, past), now=past)
+        first = self.post(self.client, self.binding)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(self.client.session['mfa_pending']['primary_method'], 'password')
+        held_client = Client(enforce_csrf_checks=True)
+        held_client.cookies = deepcopy(self.client.cookies)
+        held = self.post(held_client, first[ctx.HEADER])
+        self.assertEqual(held.status_code, 200)
+        held_key = held_client.cookies[settings.SESSION_COOKIE_NAME].value
+        page = self.client.get('/')
+        self.assertEqual(page.status_code, 409)
+        recovery = json.loads(re.search(r'window.JTH_GATEWAY_RECOVERY = (\{.*?\});', page.content.decode()).group(1))
+        restart = self.client.post('/api/gateway/session/restart', HTTP_X_CSRFTOKEN=recovery['csrf'],
+                                   HTTP_X_JTH_RECOVERY=recovery['challenge'])
+        self.assertEqual(restart.status_code, 204, restart.content)
+        current = Session.objects.get(session_key=self.row().session_key).get_decoded()
+        self.assertNotIn('mfa_pending', current)
+        self.assertNotIn('mfa_verified', current)
+        self.assertFalse(Session.objects.filter(session_key=held_key).exists())
+        self.client.cookies.update(held.cookies)
+        rejected = self.client.get('/api/gateway/context', HTTP_X_JTH_CONTEXT=held[ctx.HEADER])
+        self.assertEqual((rejected.status_code, rejected.json()['code']), (409, 'gateway_session_obsolete'))
+        self.assertNotIn(settings.SESSION_COOKIE_NAME, rejected.cookies)
 
     def test_delayed_cookie_after_explicit_restart_and_new_login_is_revoked(self):
         a = self.post(self.client, self.binding)

@@ -1,5 +1,64 @@
 # Django migration: current status
 
+## SEC-AUTH-01 — primary-method enforcement for emailed MFA — 2026-11-14
+
+Implemented, uncommitted and awaiting review on `feature/django-templates-uiux` from
+`24c04a18ce23bc267f2014c44c7ff405972267b0` (AUTH-01.1). UI-01, UI-02 and UI-03 remain
+committed ancestors. Django templates remain the accepted hosted-product direction;
+React/FastAPI remains the functional reference and fallback. The older sections below
+are historical evidence, not authorization for subsequent work.
+
+Root cause: primary email sign-in advertised emailed MFA as unavailable, but the send
+and verify endpoints resolved a pending actor without independently checking the primary
+method. Both successful primary paths now explicitly record `password` or `email` beside
+the actor and original timestamp in the existing server-side pending session record.
+Neither request metadata nor authenticated identity supplies this provenance.
+
+Both emailed-MFA endpoints independently require a valid, active pending actor with
+recorded password provenance before issuing or checking codes. A valid pending attempt
+with email, missing/legacy, unknown or malformed provenance receives
+`403 mfa_method_not_allowed`; invalid/expired attempts receive `401 mfa_session_expired`
+at the factor boundary. Existing gateway context/lineage rejections remain authoritative
+and unchanged. Denials do not issue mail, mutate codes, change failure counts/lockouts,
+complete login or renew the pending timestamp. Eligible password-primary requests retain
+their existing code, pinned-address, resend, expiration and lockout semantics.
+
+Regression coverage includes both modes, required/optional MFA, an earlier issued code,
+forged client fields, legacy/malformed state, unavailable/mismatched actors, expiry with
+authenticated-user fallback, password/email/account transitions, reload/resend lifetime,
+CSRF and shared request throttling. Gateway coverage checks actor/phase/generation,
+persisted provenance, rollback on session/authority save failures, stale context, restart
+and delayed cookies. TOTP/recovery and passkey completion remain supported; targeted
+passkey tests stub cryptographic verification and selected transition tests stub successful
+primary-email verification. Separate tests exercise the real in-memory email-code flow.
+
+New verification for this correction, with isolated SQLite databases/media, disposable
+accounts, in-memory mail and a temporary Chrome profile (no real tracker data or SMTP):
+
+- Before production changes, two new ordinary/gateway rejection regressions failed as
+  intended: both send endpoints returned 200 instead of 403. After correction both pass.
+- Focused accounts `tests_email_codes tests_email_signin tests_mfa_login`: **100 passed**.
+- Complete ordinary Django (`accounts applications core documents email_sync postings web`),
+  including all account/web regressions: **1,606 run, 1,593 passed, 13 PostgreSQL-only skips**.
+- Complete gateway: **115 run, 113 passed, two PostgreSQL-only skips**. The initial new
+  assertions confused a stale header/current cookie (`gateway_context_changed`) with an
+  obsolete cookie (`gateway_session_obsolete`); corrected against the existing source
+  contract without changing gateway behavior. The final inventory includes restart coverage.
+- Existing Chromium gateway security harness: **83 passed**, including DOCX defenses.
+- Repository-wide Ruff and final `git diff --check`: **passed**.
+
+Limitations: PostgreSQL row locking/concurrency and production deployment, real SMTP,
+shared-cache throttling and physical WebAuthn devices are not established by these tests.
+Existing pending or authenticated sessions without provenance need a fresh password-primary
+attempt to use emailed MFA; this does not remove their existing alternative factors.
+Historical test totals elsewhere are not fresh evidence for this correction.
+
+Exactly the ten authorized files changed: four account production modules, five authorized
+test modules and this status file. Gateway production/protocols, UI source, DOCX protection,
+models/migrations, dependencies and CI are unchanged. The preserved `feature/gateway` and
+`feature/django-start-fresh` refs remain unchanged. No staging/commit/push/merge/branch
+switch, AUTH presentation checkpoint or tracker-context safeguard is included.
+
 ## CI portability and reproducibility correction — 2026-11-13
 
 Prepared on `feature/gateway` from `aa018be4ed3eeb7d27e98df03d54a3ce0a1463f5`.

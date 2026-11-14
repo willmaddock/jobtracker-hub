@@ -100,7 +100,7 @@ class LoginView(APIView):
         mfa_session.prepare_primary(request, user)
         if mfa.is_enrolled(user):
             # Password alone never creates a session for an enrolled user.
-            mfa_session.start_pending(request, user)
+            mfa_session.start_pending(request, user, primary_method=mfa_session.PRIMARY_PASSWORD)
             return Response({
                 "mfa_required": True,
                 "passkey_available": passkeys.has_passkeys(user),

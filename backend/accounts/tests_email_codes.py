@@ -5,6 +5,7 @@ from datetime import timedelta
 from unittest import mock
 
 from django.core import mail
+from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -159,6 +160,108 @@ class SignInTests(EmailMixin, TestCase):
     def start(self):
         self.login()
         return self.post("/api/auth/mfa/email/send")
+
+    def assert_email_denied_without_effects(self, status_code, code, submitted_code="123456"):
+        rows = list(EmailCode.objects.order_by('pk').values())
+        device = MfaDevice.objects.filter(user=self.user).values().get()
+        messages = list(mail.outbox)
+        for url in ('/api/auth/mfa/email/send', '/api/auth/mfa/email/verify'):
+            response = self.post(url, {'code': submitted_code, 'primary_method': 'password'})
+            self.assertEqual((response.status_code, response.json()['code']), (status_code, code), url)
+            self.assertEqual(set(response.json()), {'code', 'detail'})
+            self.assertIn('no-store', response['Cache-Control'])
+        self.assertEqual(list(EmailCode.objects.order_by('pk').values()), rows)
+        self.assertEqual(MfaDevice.objects.filter(user=self.user).values().get(), device)
+        self.assertEqual(mail.outbox, messages)
+        self.assertIsNot(self.client.session.get('mfa_verified'), True)
+
+    def test_legacy_unknown_and_malformed_methods_fail_closed_without_side_effects(self):
+        self.assertEqual(self.start().status_code, 200)
+        issued_code = last_code()
+        original = dict(self.client.session['mfa_pending'])
+        MfaDevice.objects.filter(user=self.user).update(failed_attempts=3, locked_at=timezone.now())
+        for method in ('email', 'unknown', '', None, True, 1, ['password'], {'method': 'password'}):
+            with self.subTest(method=method):
+                session = self.client.session
+                session['mfa_pending'] = {**original, 'primary_method': method}
+                session.save()
+                self.assert_email_denied_without_effects(403, 'mfa_method_not_allowed', issued_code)
+                self.assertEqual(self.client.session['mfa_pending'], session['mfa_pending'])
+        session = self.client.session
+        session['mfa_pending'] = {k: v for k, v in original.items() if k != 'primary_method'}
+        session.save()
+        self.assert_email_denied_without_effects(403, 'mfa_method_not_allowed', issued_code)
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_malformed_expired_and_unavailable_pending_actors_are_expired(self):
+        self.login()
+        pending = dict(self.client.session['mfa_pending'])
+        cases = [None, [], 'password', {}, {**pending, 'uid': True}, {**pending, 'uid': '1'},
+                 {**pending, 'uid': -1}, {**pending, 'uid': self.user.pk + 10000},
+                 {**pending, 'ts': None}, {**pending, 'ts': 'now'}, {**pending, 'ts': True},
+                 {**pending, 'ts': time.time() + 1000}, {**pending, 'ts': time.time() - 301}]
+        for attempt in cases:
+            with self.subTest(attempt=attempt):
+                session = self.client.session
+                session['mfa_pending'] = attempt
+                session.save()
+                self.assert_email_denied_without_effects(401, 'mfa_session_expired')
+        self.user.is_active = False
+        self.user.save(update_fields=['is_active'])
+        session = self.client.session
+        session['mfa_pending'] = pending
+        session.save()
+        self.assert_email_denied_without_effects(401, 'mfa_session_expired')
+
+    def test_authenticated_identity_cannot_supply_missing_or_expired_password_provenance(self):
+        self.client.force_login(self.user)
+        self.assert_email_denied_without_effects(403, 'mfa_method_not_allowed')
+        for pending in ({'uid': self.user.pk, 'ts': time.time() - 301, 'primary_method': 'password'},
+                        {'uid': self.user.pk + 10000, 'ts': time.time(), 'primary_method': 'password'}):
+            session = self.client.session
+            session['mfa_pending'] = pending
+            session.save()
+            # Reinstall before each request: invalid-attempt cleanup must not let
+            # that request fall back to the otherwise authenticated actor.
+            for url in ('/api/auth/mfa/email/send', '/api/auth/mfa/email/verify'):
+                session = self.client.session
+                session['mfa_pending'] = pending
+                session.save()
+                response = self.post(url, {'code': '123456'})
+                self.assertEqual((response.status_code, response.json()['code']), (401, 'mfa_session_expired'))
+
+    def test_reload_resend_and_denials_do_not_renew_pending_lifetime(self):
+        self.login()
+        original = dict(self.client.session['mfa_pending'])
+        self.client.get('/api/auth/mfa/status')
+        self.assertEqual(self.post('/api/auth/mfa/email/send').status_code, 200)
+        self.assertEqual(self.post('/api/auth/mfa/email/send').status_code, 429)
+        self.backdate_sends(120)
+        self.assertEqual(self.post('/api/auth/mfa/email/send').status_code, 200)
+        self.assertEqual(self.client.session['mfa_pending'], original)
+        session = self.client.session
+        session['mfa_pending'] = {**original, 'ts': time.time() - 301}
+        session.save()
+        self.assert_email_denied_without_effects(401, 'mfa_session_expired', last_code())
+        self.assertNotIn('mfa_pending', self.client.session)
+
+    def test_method_denials_keep_csrf_and_shared_request_throttling(self):
+        limits = override_settings(AUTH_THROTTLE_RATES={'mfa': '2/min'})
+        limits.enable()
+        self.addCleanup(limits.disable)
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.login()
+        session = self.client.session
+        session['mfa_pending'] = {**session['mfa_pending'], 'primary_method': 'email'}
+        session.save()
+        for url in ('/api/auth/mfa/email/send', '/api/auth/mfa/email/verify'):
+            response = self.client.post(url, {'primary_method': 'password'}, format='json')
+            self.assertEqual((response.status_code, response.json()['code']), (403, 'csrf_failed'))
+        self.assert_email_denied_without_effects(403, 'mfa_method_not_allowed')
+        response = self.post('/api/auth/mfa/email/send')
+        self.assertEqual((response.status_code, response.json()['code']), (429, 'throttled'))
+        self.assertIn('Retry-After', response)
 
     def test_login_offers_the_option_only_when_enabled(self):
         self.assertEqual(self.login().json(), {"mfa_required": True, "passkey_available": False, "email_code_available": True})

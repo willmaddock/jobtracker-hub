@@ -19,6 +19,8 @@ from . import mfa_session
 from .views import _complete_login, _mfa_error
 
 _STATUS = {
+    "mfa_session_expired": status.HTTP_401_UNAUTHORIZED,
+    "mfa_method_not_allowed": status.HTTP_403_FORBIDDEN,
     "email_codes_unavailable": status.HTTP_404_NOT_FOUND,
     "email_codes_not_enabled": status.HTTP_400_BAD_REQUEST,
     "email_address_missing": status.HTTP_400_BAD_REQUEST,
@@ -27,6 +29,8 @@ _STATUS = {
     "mfa_locked": status.HTTP_403_FORBIDDEN,
 }
 _MESSAGES = {
+    "mfa_session_expired": "Sign in again.",
+    "mfa_method_not_allowed": "This verification method is not available for this sign-in.",
     "email_codes_unavailable": "Emailed codes are not available on this server.",
     "email_codes_not_enabled": "Emailed codes are not turned on for this account.",
     "email_address_missing": "Your account has no email address. Ask an administrator to add one.",
@@ -109,9 +113,10 @@ class EmailSignInSendView(APIView):
     throttle_classes = [MfaThrottle]
 
     def post(self, request):
-        user = mfa_session.second_step_user(request)
-        if user is None:
-            return _mfa_error("mfa_session_expired", "Sign in again.", status.HTTP_401_UNAUTHORIZED)
+        try:
+            user = mfa_session.email_mfa_user(request)
+        except mfa_session.EmailMfaEligibilityError as error:
+            return _email_error(error)
         device = _device_for(user)
         if device is None:
             return _mfa_error("mfa_not_enrolled", "Multi-factor authentication is not set up.", status.HTTP_400_BAD_REQUEST)
@@ -131,11 +136,12 @@ class EmailSignInVerifyView(APIView):
     throttle_classes = [MfaThrottle]
 
     def post(self, request):
+        try:
+            user = mfa_session.email_mfa_user(request)
+        except mfa_session.EmailMfaEligibilityError as error:
+            return _email_error(error)
         serializer = MfaCodeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user = mfa_session.second_step_user(request)
-        if user is None:
-            return _mfa_error("mfa_session_expired", "Sign in again.", status.HTTP_401_UNAUTHORIZED)
         device = _device_for(user)
         if device is None:
             return _mfa_error("mfa_not_enrolled", "Multi-factor authentication is not set up.", status.HTTP_400_BAD_REQUEST)

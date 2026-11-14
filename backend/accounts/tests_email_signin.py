@@ -1,5 +1,6 @@
 """Passwordless email sign-in and sign-up over real cookie sessions. Mail goes to the in-memory outbox."""
 import re
+import time
 from datetime import timedelta
 from unittest import mock
 
@@ -427,26 +428,83 @@ class PrimaryEmailFactorOfferTests(Base):
         self.assertEqual(email.json(), {'mfa_required': True, 'passkey_available': False, 'email_code_available': False})
         email_pending = dict(self.client.session['mfa_pending'])
         self.assertEqual(password_pending['uid'], email_pending['uid'])
-        self.assertEqual(set(password_pending), {'uid', 'ts'})
-        self.assertEqual(set(email_pending), {'uid', 'ts'})
+        self.assertEqual(set(password_pending), {'uid', 'ts', 'primary_method'})
+        self.assertEqual(set(email_pending), {'uid', 'ts', 'primary_method'})
+        self.assertEqual(password_pending['primary_method'], 'password')
+        self.assertEqual(email_pending['primary_method'], 'email')
         self.assertNotIn('_auth_user_id', self.client.session)
         self.assertIsNot(self.client.session.get('mfa_verified'), True)
 
-    def test_primary_email_offer_flag_is_not_an_email_mfa_endpoint_authorization_gate(self):
-        # Existing inconsistency, not a desired-policy assertion: the response
-        # suppresses emailed MFA, but the configured factor endpoint still admits
-        # the pending user. No production enforcement is changed in this stage.
+    def test_primary_email_rejects_emailed_mfa_send_and_direct_verify(self):
+        # Replaces the bypass-success characterization preserved in 24c04a1.
         response = self.sign_in()
         self.assertIs(response.json()['email_code_available'], False)
+        pending = dict(self.client.session['mfa_pending'])
+        mail.outbox.clear()
         sent = self.post('/api/auth/mfa/email/send')
-        self.assertEqual((sent.status_code, sent.json()), (200, {'sent_to': 'n***@example.test'}))
-        self.assertEqual(mail.outbox[-1].to, [ADDRESS])
-        code = last_code()
-        completed = self.post('/api/auth/mfa/email/verify', {'code': code})
-        self.assertEqual(completed.status_code, 200)
-        self.assertEqual((completed.json()['id'], completed.json()['mfa_method']), (self.user.pk, 'email'))
-        self.assertIs(self.client.session['mfa_verified'], True)
-        row = EmailCode.objects.get(device__user=self.user)
-        self.assertEqual(row.purpose, EmailCode.PURPOSE_SIGNIN)
-        self.assertIsNotNone(row.used_at)
-        self.assertEqual(row.attempts, 1)
+        self.assertEqual(sent.status_code, 403, sent.content)
+        self.assertEqual(sent.json()['code'], 'mfa_method_not_allowed')
+        completed = self.post('/api/auth/mfa/email/verify', {'code': '123456'})
+        self.assertEqual((completed.status_code, completed.json()['code']), (403, 'mfa_method_not_allowed'))
+        self.assertEqual(mail.outbox, [])
+        self.assertFalse(EmailCode.objects.filter(device__user=self.user).exists())
+        self.assertEqual(MfaDevice.objects.get(user=self.user).failed_attempts, 0)
+        self.assertEqual(self.client.session['mfa_pending'], pending)
+        self.assertIsNot(self.client.session.get('mfa_verified'), True)
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_old_password_code_cannot_complete_email_primary_under_either_mfa_policy(self):
+        for required in (False, True):
+            with self.subTest(required=required), override_settings(MFA_REQUIRED=required):
+                self.backdate()
+                EmailCode.objects.update(created_at=timezone.now() - timedelta(hours=2))
+                self.assertEqual(self.login(self.user.username).status_code, 200)
+                self.assertEqual(self.post('/api/auth/mfa/email/send').status_code, 200)
+                previous_code = last_code()
+                self.assertEqual(self.sign_in().status_code, 200)
+                rows = list(EmailCode.objects.values())
+                count = len(mail.outbox)
+                for url in ('/api/auth/mfa/email/send', '/api/auth/mfa/email/verify'):
+                    response = self.post(url, {'code': previous_code, 'primary_method': 'password'})
+                    self.assertEqual((response.status_code, response.json()['code']), (403, 'mfa_method_not_allowed'))
+                self.assertEqual(list(EmailCode.objects.values()), rows)
+                self.assertEqual(len(mail.outbox), count)
+                # The supported alternative completes the same pending attempt.
+                done = self.post('/api/auth/mfa/verify', {'code': self.codes[int(required)]})
+                self.assertEqual((done.status_code, done.json()['mfa_method']), (200, 'recovery'))
+                self.assertNotIn('mfa_pending', self.client.session)
+                self.assertEqual(self.post('/api/auth/logout').status_code, 204)
+
+    def test_primary_transitions_replace_actor_method_and_timestamp_and_ignore_client_metadata(self):
+        other, _secret, _codes = make_enrolled('other-factor')
+        other.email = 'other@example.test'
+        other.save(update_fields=['email'])
+        MfaDevice.objects.filter(user=other).update(email_codes_address=other.email)
+        base = int(time.time()) - 10
+        transitions = [('password', self.user), ('email', self.user), ('password', self.user),
+                       ('email', other), ('password', self.user)]
+        for index, (method, actor) in enumerate(transitions):
+            stamp = base + index
+            with mock.patch('accounts.mfa_session.time.time', return_value=stamp):
+                if method == 'password':
+                    response = self.post('/api/auth/login', {'username': actor.username, 'password': 'pw123456',
+                        'primary_method': 'email', 'mfa_pending': {'uid': other.pk, 'ts': 0}})
+                else:
+                    self.assertEqual(self.start(actor.email).status_code, 200)
+                    response = self.post('/api/auth/email/verify', {'email': actor.email, 'code': last_code(),
+                        'primary_method': 'password', 'mfa_pending': {'uid': self.user.pk, 'ts': 0}})
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(self.client.session['mfa_pending'], {'uid': actor.pk, 'ts': stamp, 'primary_method': method})
+            self.assertNotIn('_auth_user_id', self.client.session)
+            self.assertIsNot(self.client.session.get('mfa_verified'), True)
+        # Fresh password provenance restores the existing emailed-MFA flow.
+        self.assertEqual(self.post('/api/auth/mfa/email/send').status_code, 200)
+        done = self.post('/api/auth/mfa/email/verify', {'code': last_code()})
+        self.assertEqual((done.status_code, done.json()['id'], done.json()['mfa_method']), (200, self.user.pk, 'email'))
+        self.assertNotIn('mfa_pending', self.client.session)
+
+    def test_email_primary_can_complete_with_totp(self):
+        self.assertEqual(self.sign_in().status_code, 200)
+        done = self.post('/api/auth/mfa/verify', {'code': self.code_now(self.secret)})
+        self.assertEqual((done.status_code, done.json()['mfa_method']), (200, 'totp'))
+        self.assertNotIn('mfa_pending', self.client.session)

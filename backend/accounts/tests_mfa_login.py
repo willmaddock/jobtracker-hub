@@ -117,7 +117,8 @@ class TwoStepLoginTests(HttpMixin, TestCase):
         self.login()
         pending = dict(self.client.session['mfa_pending'])
         self.assertEqual(pending['uid'], self.user.pk)
-        self.assertEqual(set(pending), {'uid', 'ts'})
+        self.assertEqual(set(pending), {'uid', 'ts', 'primary_method'})
+        self.assertEqual(pending['primary_method'], 'password')
         self.assertNotIn('_auth_user_id', self.client.session)
         self.assertNotIn('mfa_verified', self.client.session)
         for url in ('/api/auth/mfa/enroll/begin', '/api/auth/mfa/enroll/confirm',

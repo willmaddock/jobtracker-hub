@@ -100,7 +100,7 @@ class SignInVerifyView(APIView):
         mfa_session.prepare_primary(request, user)
         if mfa.is_enrolled(user):
             # The mailbox replaced the password only: the authenticator app is still required.
-            mfa_session.start_pending(request, user)
+            mfa_session.start_pending(request, user, primary_method=mfa_session.PRIMARY_EMAIL)
             return Response({
                 "mfa_required": True,
                 "passkey_available": passkeys.has_passkeys(user),
