@@ -1,0 +1,136 @@
+"""Loopback-only UI-01 fixture. No .env, existing DB, tracker or gateway process.
+
+All users, sessions, database and media are disposable. The fixture's extra URLs
+exist only in this test process; product routes/views are included unchanged.
+"""
+import argparse
+from datetime import timedelta
+import json
+import os
+from pathlib import Path
+import signal
+from socketserver import ThreadingMixIn
+import sys
+import tempfile
+from wsgiref.simple_server import WSGIServer, WSGIRequestHandler, make_server
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=0)
+    args = parser.parse_args()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    sys.path.insert(0, str(ROOT / "backend"))
+    sys.argv = ["manage.py", "test"]  # prevents dev.py from loading backend/.env
+    os.environ["DJANGO_SETTINGS_MODULE"] = "config.settings.test_sqlite"
+    os.environ["JTH_GATEWAY"] = "false"
+
+    from django.conf import settings
+
+    with tempfile.TemporaryDirectory(prefix="jth-ui01-fixture-") as directory:
+        settings.DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3",
+                                          "NAME": str(Path(directory) / "fixture.sqlite3")}}
+        settings.MEDIA_ROOT = str(Path(directory) / "media")
+        settings.ROOT_URLCONF = __name__
+        settings.ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+        settings.MFA_REQUIRED = False
+        settings.EMAIL_SIGNIN_ENABLED = False
+        settings.EMAIL_SIGNUP_OPEN = False
+        settings.SESSION_COOKIE_NAME = "jth_ui01_fixture_session"
+        settings.CSRF_COOKIE_NAME = "jth_ui01_fixture_csrf"
+        settings.SESSION_COOKIE_SECURE = False
+        settings.CSRF_COOKIE_SECURE = False
+
+        import django
+        django.setup()
+        from django.contrib import messages
+        from django.contrib.auth.decorators import login_required
+        from django.contrib.staticfiles.views import serve as static_serve
+        from django.core.management import call_command
+        from django.core.wsgi import get_wsgi_application
+        from django.http import HttpResponse, JsonResponse
+        from django.shortcuts import redirect
+        from django.urls import include, path
+        from django.utils import timezone
+        from accounts.models import User, Workspace
+        from applications.models import Application, Override
+
+        call_command("migrate", verbosity=0)  # only the new temporary fixture DB
+        owner = User.objects.create_user("ui01-demo", password="disposable-ui01-password",
+                                        first_name="Demo", last_name="User", email="demo@example.test")
+        outsider = User.objects.create_user("ui01-private", password="disposable-ui01-password")
+        empty = User.objects.create_user("ui01-empty", password="disposable-ui01-password")
+        workspace = Workspace.objects.create(owner=owner, name="2026 Job Search")
+        second = Workspace.objects.create(owner=owner, name="Research & product opportunities — a separate workspace")
+        private = Workspace.objects.create(owner=outsider, name="PRIVATE EXCLUDED WORKSPACE")
+        today = timezone.localdate()
+        examples = [
+            ("Northstar Analytics", "Data Analyst", "applied"),
+            ("Crestline Robotics", "Operations Analyst", "interviewing"),
+            ("Summit Utilities", "Junior Data Engineer", "drafted"),
+            ("Vertex Labs", "Research Associate", "ghosted"),
+            ("Orion Systems", "Business Analyst", "rejected"),
+            ("AetherAI", "Product Operations Specialist", "unknown"),
+        ]
+        apps = []
+        for index, (company, role, status) in enumerate(examples):
+            app = Application.objects.create(workspace=workspace, section="applications", company=company,
+                                             role_label=role, status="applied" if status == "ghosted" else status)
+            Override.objects.create(application=app, manual_status="ghosted" if status == "ghosted" else None,
+                                    date_applied_mode="manual", date_applied=today - timedelta(days=index + 3),
+                                    notes="Synthetic demonstration data for the shared shell review.")
+            apps.append(app)
+        Application.objects.create(workspace=second, section="applications", company="SECOND WORKSPACE ONLY",
+                                   role_label="Independent role", status="applied")
+        Application.objects.create(workspace=private, section="applications", company="PRIVATE EXCLUDED COMPANY",
+                                   role_label="Private role", status="applied")
+
+        @login_required
+        def state(request):
+            rows = []
+            for app in Application.objects.filter(workspace__owner=request.user).select_related("override"):
+                override = getattr(app, "override", None)
+                rows.append({"id": app.pk, "workspace": app.workspace_id,
+                             "manual_status": override.manual_status if override else None,
+                             "next_action": override.next_action if override else None,
+                             "activity_override": str(override.activity_override) if override else None})
+            return JsonResponse({"applications": rows})
+
+        @login_required
+        def feedback(request):
+            messages.success(request, "Fixture feedback: saved successfully.")
+            messages.error(request, "Fixture error: <script>never execute</script>")
+            return redirect("web:pipeline", workspace_id=workspace.pk)
+
+        def fixture_info(request):
+            return JsonResponse({"workspace": workspace.pk, "second": second.pk, "private": private.pk,
+                                 "applications": [a.pk for a in apps], "empty_user": empty.username})
+
+        # Declared after settings/setup, and exposed only by this loopback fixture.
+        globals()["urlpatterns"] = [
+            path("", lambda request: HttpResponse("UI-01 disposable signed-out fixture")),
+            path("__fixture/info/", fixture_info),
+            path("__fixture/state/", state),
+            path("__fixture/feedback/", feedback),
+            path("static/<path:path>", lambda request, path: static_serve(request, path, insecure=True)),
+            path("", include("config.urls")),
+        ]
+
+        class Server(ThreadingMixIn, WSGIServer):
+            daemon_threads = True
+
+        class Quiet(WSGIRequestHandler):
+            def log_message(self, *args):
+                pass
+
+        application = get_wsgi_application()
+        with make_server("127.0.0.1", args.port, application, server_class=Server, handler_class=Quiet) as server:
+            print("READY " + json.dumps({"origin": f"http://127.0.0.1:{server.server_port}"}), flush=True)
+            server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

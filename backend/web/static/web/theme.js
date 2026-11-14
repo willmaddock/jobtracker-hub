@@ -1,39 +1,38 @@
+/* Apply the stored preference before paint; only appearance is stored here. */
 (function () {
+  'use strict';
   var root = document.documentElement;
-  var themeKey = "jth-theme", navKey = "jth-nav-collapsed";
-  function get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-  function set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
-  var saved = get(themeKey);
-  if (saved === "light" || saved === "dark") root.setAttribute("data-theme", saved);
-
-  function current() {
-    return root.getAttribute("data-theme") ||
-      (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
-  }
-  function apply(mode) {
-    if (mode === "system") { root.removeAttribute("data-theme"); set(themeKey, "system"); }
-    else { root.setAttribute("data-theme", mode); set(themeKey, mode); }
-    mark();
-  }
+  root.classList.add('js');
+  var themeKey = 'jth-theme';
+  var system = window.matchMedia('(prefers-color-scheme: dark)');
+  function get() { try { return localStorage.getItem(themeKey); } catch (_) { return null; } }
+  function valid(mode) { return ['light', 'dark', 'system'].indexOf(mode) >= 0 ? mode : 'system'; }
+  var preference = valid(get());
   function mark() {
-    var mode = get(themeKey) || "system";
-    document.querySelectorAll("[data-theme-set]").forEach(function (b) {
-      b.classList.toggle("on", b.getAttribute("data-theme-set") === mode);
+    document.querySelectorAll('[data-theme-set]').forEach(function (control) {
+      control.checked = control.getAttribute('data-theme-set') === preference;
     });
   }
-
-  document.addEventListener("DOMContentLoaded", function () {
-    if (get(navKey) === "1") document.body.classList.add("collapsed");
+  function apply(mode, save) {
+    preference = valid(mode);
+    root.setAttribute('data-theme', preference === 'system' ? (system.matches ? 'dark' : 'light') : preference);
+    root.setAttribute('data-theme-preference', preference);
+    if (save) { try { localStorage.setItem(themeKey, preference); } catch (_) { /* Optional preference. */ } }
     mark();
-    document.querySelectorAll("[data-theme-set]").forEach(function (b) {
-      b.addEventListener("click", function () { apply(b.getAttribute("data-theme-set")); });
-    });
-    var toggle = document.getElementById("theme-toggle");
-    if (toggle) toggle.addEventListener("click", function () { apply(current() === "dark" ? "light" : "dark"); });
-    var collapse = document.getElementById("nav-collapse");
-    if (collapse) collapse.addEventListener("click", function () {
-      var on = document.body.classList.toggle("collapsed");
-      set(navKey, on ? "1" : "0");
+  }
+  apply(preference, false);
+  function systemChanged() { if (preference === 'system') apply('system', false); }
+  if (system.addEventListener) system.addEventListener('change', systemChanged);
+  else system.addListener(systemChanged);
+  window.addEventListener('storage', function (event) {
+    if (event.key === themeKey || event.key === null) apply(get(), false);
+  });
+  document.addEventListener('DOMContentLoaded', function () {
+    mark();
+    document.querySelectorAll('[data-theme-set]').forEach(function (control) {
+      control.addEventListener('change', function () {
+        if (control.checked) apply(control.getAttribute('data-theme-set'), true);
+      });
     });
     // Cmd/Ctrl+K focuses the search box.
     document.addEventListener("keydown", function (e) {

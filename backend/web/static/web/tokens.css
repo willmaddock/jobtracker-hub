@@ -1,0 +1,31 @@
+/* Semantic colors shared by the application shell and existing Pipeline. */
+:root {
+  color-scheme: light;
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --bg: #f6f8fc; --panel: #fff; --panel-hi: #eef3fb;
+  --text: #14233b; --text-2: #334155; --soft: #52627a;
+  --border: #d9e2ef; --border-hi: #718198;
+  --accent: #1d4ed8; --accent-text: #1d4ed8; --accent-line: #1d4ed8;
+  --on: #e8efff; --pill-bg: #e8efff; --pill-line: #b9caf4;
+  --danger: #b42318; --rej-bg: #fff0ee; --rej-line: #e5a8a1; --rej-text: #9b2920;
+  --side: #101e36; --side-text: #d1dced; --side-soft: #adbed7;
+  --side-border: #4f6380; --side-hover: #1c3150; --side-active: #1d4ed8;
+  --shadow: 0 12px 36px rgb(15 23 42 / 16%);
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-6: 24px; --space-8: 32px;
+  --sidebar-width: 240px; --rail-width: 72px; --header-height: 72px;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f172a; --panel: #1e293b; --panel-hi: #293950;
+  --text: #f1f5f9; --text-2: #cbd5e1; --soft: #b2bfd1;
+  --border: #3e506a; --border-hi: #8294ad;
+  --accent: #1d4ed8; --accent-text: #bfdbfe; --accent-line: #93c5fd;
+  --on: #253d69; --pill-bg: #253d69; --pill-line: #5373ad;
+  --danger: #ffb4a9; --rej-bg: #40282d; --rej-line: #a85f61; --rej-text: #ffc1ba;
+  --side: #111c30; --side-active: #1d4ed8;
+  --shadow: 0 12px 36px rgb(0 0 0 / 35%);
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
+}

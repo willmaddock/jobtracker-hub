@@ -1,0 +1,442 @@
+"""UI-01 real Chromium checks using temporary users/DB/media/browser profile only.
+
+Runs with backend/venv/bin/python, no added packages. Screenshots/results remain
+in a new temporary artifacts directory. All owned processes/data are cleaned up.
+"""
+import argparse
+import base64
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from urllib.parse import urlsplit
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class CDP:
+    def __init__(self, url):
+        parsed = urlsplit(url)
+        self.sock = socket.create_connection(("127.0.0.1", parsed.port), timeout=15)
+        self.identifier = 0
+        self.exceptions = []
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall((f"GET {parsed.path} HTTP/1.1\r\nHost: 127.0.0.1:{parsed.port}\r\n"
+                           "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                           f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        headers = b""
+        while b"\r\n\r\n" not in headers:
+            headers += self.exact(1)
+        if b"101" not in headers:
+            raise RuntimeError("CDP handshake failed")
+
+    def exact(self, count):
+        data = b""
+        while len(data) < count:
+            part = self.sock.recv(count - len(data))
+            if not part:
+                raise RuntimeError("CDP closed")
+            data += part
+        return data
+
+    def command(self, method, params=None):
+        self.identifier += 1
+        data = json.dumps({"id": self.identifier, "method": method, "params": params or {}}).encode()
+        mask = os.urandom(4)
+        header = bytes([129, 128 | len(data)]) if len(data) < 126 else bytes([129, 254]) + struct.pack("!H", len(data))
+        self.sock.sendall(header + mask + bytes(value ^ mask[i % 4] for i, value in enumerate(data)))
+        while True:
+            prefix = self.exact(2)
+            length = prefix[1] & 127
+            if length == 126:
+                length = struct.unpack("!H", self.exact(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", self.exact(8))[0]
+            if prefix[1] & 128:
+                raise RuntimeError("Unexpected masked CDP reply")
+            reply = json.loads(self.exact(length))
+            if reply.get("method") == "Runtime.exceptionThrown":
+                self.exceptions.append(reply["params"])
+            if reply.get("id") == self.identifier:
+                if "error" in reply:
+                    raise RuntimeError(reply["error"])
+                return reply["result"]
+
+    def evaluate(self, expression):
+        result = self.command("Runtime.evaluate", {"expression": expression, "returnByValue": True, "awaitPromise": True})
+        if "exceptionDetails" in result:
+            raise RuntimeError(result["exceptionDetails"])
+        return result["result"].get("value")
+
+    def wait(self, expression):
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            if self.evaluate(expression):
+                return
+            time.sleep(.04)
+        raise AssertionError("Browser deadline: " + expression)
+
+    def navigate(self, url):
+        self.command("Page.navigate", {"url": url})
+        self.wait("location.href === " + json.dumps(url) + " && document.readyState === 'complete'")
+
+    def key(self, name, shift=False):
+        codes = {"Tab": 9, "Enter": 13, "Escape": 27, "ArrowRight": 39, "ArrowLeft": 37}
+        for kind in ("keyDown", "keyUp"):
+            self.command("Input.dispatchKeyEvent", {"type": kind, "key": name, "code": name,
+                                                    "windowsVirtualKeyCode": codes[name], "modifiers": 8 if shift else 0,
+                                                    **({"text": "\r"} if name == "Enter" and kind == "keyDown" else {})})
+
+    def click(self, selector):
+        point = self.evaluate("(()=>{let e=document.querySelector(" + json.dumps(selector) + ");"
+                              "if(!e)throw new Error('Missing click target');e.scrollIntoView({block:'nearest'});"
+                              "let r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()")
+        for kind in ("mousePressed", "mouseReleased"):
+            self.command("Input.dispatchMouseEvent", {"type": kind, "button": "left", "clickCount": 1, **point})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--chrome", default="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    args = parser.parse_args()
+    if not Path(args.chrome).is_file():
+        raise SystemExit("Specify an existing Chrome/Chromium binary with --chrome; no dependencies are installed.")
+    artifacts = Path(tempfile.mkdtemp(prefix="jth-ui01-browser-"))
+    processes, handles, browsers, results = [], [], [], []
+    print("ARTIFACTS " + str(artifacts), flush=True)
+
+    def check(name, expression, browser):
+        passed = bool(browser.evaluate(expression))
+        results.append({"name": name, "passed": passed})
+        print(("PASS " if passed else "FAIL ") + name, flush=True)
+        if not passed:
+            raise AssertionError(name)
+
+    def shot(browser, name, required=None):
+        if required:
+            browser.wait(required)
+            check(name + " required capture state is visible", required, browser)
+        data = browser.command("Page.captureScreenshot", {"format": "png"})["data"]
+        (artifacts / (name + ".png")).write_bytes(base64.b64decode(data))
+
+    account_open = """(()=>{
+        const panel=document.querySelector('#account-panel'), rect=panel.getBoundingClientRect();
+        return document.querySelector('.account-disclosure').open && !panel.hidden &&
+            document.querySelector('#account-trigger').getAttribute('aria-expanded')==='true' &&
+            getComputedStyle(panel).visibility==='visible' && rect.width>0 && rect.height>0 &&
+            rect.top>=0 && rect.bottom<=innerHeight && rect.left>=0 && rect.right<=innerWidth &&
+            panel.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+    })()"""
+
+    def kanban_contrast(browser, theme):
+        # Read rendered foreground and nearest opaque surface, including nested
+        # count/card/select text. Stage borders are decorative, not text colors.
+        samples = browser.evaluate(r"""(()=>{
+            const rgb=value=>value.match(/[\d.]+/g).map(Number);
+            const luminance=color=>rgb(color).slice(0,3).map(v=>{
+                v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
+            }).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+            return [...document.querySelectorAll('.ch,.ch b,.drop,.kc a b,.kc small,.kc select')].map(el=>{
+                let surface=el;
+                while(surface && (rgb(getComputedStyle(surface).backgroundColor)[3]??1)===0)
+                    surface=surface.parentElement;
+                const color=getComputedStyle(el).color, background=getComputedStyle(surface).backgroundColor;
+                const a=luminance(color),b=luminance(background);
+                return {selector:el.className||el.tagName,text:el.innerText||el.value,color,background,
+                    ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)};
+            });
+        })()""")
+        (artifacts / ("kanban-contrast-" + theme + ".json")).write_text(json.dumps(samples, indent=2))
+        check(theme + " Kanban ordinary text contrast is at least 4.5:1",
+              json.dumps(bool(samples) and all(sample["ratio"] >= 4.5 for sample in samples)), browser)
+        check(theme + " contrast coverage includes empty columns and all stage labels/counts",
+              "document.querySelectorAll('.ch').length===6 && document.querySelectorAll('.ch b').length===6 && !!document.querySelector('.drop')",
+              browser)
+        print(f"CONTRAST {theme} minimum {min(sample['ratio'] for sample in samples):.4f}:1", flush=True)
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="jth-ui01-profile-") as temporary, ExitStack() as cleanup:
+            server_log = open(artifacts / "fixture.log", "wb")
+            handles.append(server_log)
+            server = subprocess.Popen([sys.executable, "-B", str(ROOT / "tests/frontend/serve_template_uiux.py")],
+                                      cwd=ROOT, stdout=server_log, stderr=server_log,
+                                      env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONDONTWRITEBYTECODE": "1"})
+            processes.append(server)
+            deadline = time.monotonic() + 30
+            origin = None
+            while time.monotonic() < deadline:
+                lines = (artifacts / "fixture.log").read_text().splitlines()
+                ready = next((line for line in lines if line.startswith("READY ")), None)
+                if ready:
+                    origin = json.loads(ready[6:])["origin"]
+                    break
+                if server.poll() is not None:
+                    raise RuntimeError("Fixture failed: " + "\n".join(lines))
+                time.sleep(.1)
+            if not origin:
+                raise RuntimeError("Disposable fixture startup deadline")
+            info = json.load(urllib.request.urlopen(origin + "/__fixture/info/"))
+            profile = Path(temporary)
+            chrome_log = open(artifacts / "chrome.log", "wb")
+            handles.append(chrome_log)
+            chrome = subprocess.Popen([args.chrome, "--headless=new", "--disable-gpu", "--no-first-run",
+                                       "--no-default-browser-check", "--disable-background-networking", "--disable-sync",
+                                       "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+                                       "--remote-debugging-port=0", "--user-data-dir=" + str(profile), "about:blank"],
+                                      stdout=chrome_log, stderr=chrome_log)
+            processes.append(chrome)
+            # Stop Chrome before TemporaryDirectory removes a profile it still writes.
+            def stop_chrome():
+                chrome.terminate()
+                try:
+                    chrome.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    chrome.kill()
+                    chrome.wait()
+            cleanup.callback(stop_chrome)
+            deadline = time.monotonic() + 15
+            while not (profile / "DevToolsActivePort").exists():
+                if chrome.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("Isolated Chrome startup failed")
+                time.sleep(.1)
+            port = int((profile / "DevToolsActivePort").read_text().splitlines()[0])
+
+            def tab():
+                target = json.load(urllib.request.urlopen(urllib.request.Request(
+                    f"http://127.0.0.1:{port}/json/new?about:blank", method="PUT")))
+                browser = CDP(target["webSocketDebuggerUrl"])
+                browsers.append(browser)
+                browser.command("Page.enable")
+                browser.command("Runtime.enable")
+                browser.command("Network.enable")
+                browser.command("Network.setBlockedURLs", {"urls": ["https://*"]})
+                browser.command("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "light"}]})
+                return browser
+
+            def viewport(browser, width, height=1000):
+                browser.command("Emulation.setDeviceMetricsOverride", {"width": width, "height": height,
+                                                                       "deviceScaleFactor": 1, "mobile": False})
+                # Let matchMedia breakpoint handlers settle before interacting.
+                browser.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+
+            def login(browser, username="ui01-demo"):
+                browser.navigate(origin + "/")
+                status = browser.evaluate("(async()=>{let c=await(await fetch('/api/auth/csrf')).json();"
+                                          "return(await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json',"
+                                          "'X-CSRFToken':c.csrfToken},body:JSON.stringify({username:" + json.dumps(username) +
+                                          ",password:'disposable-ui01-password'})})).status})()")
+                if status != 200:
+                    raise AssertionError("Fixture login " + str(status))
+
+            first = tab()
+            viewport(first, 1440)
+            login(first)
+            url = origin + f"/app/w/{info['workspace']}/pipeline/"
+            second_url = origin + f"/app/w/{info['second']}/pipeline/"
+            first.navigate(url)
+            check("Pipeline and shared landmarks render", "!!document.querySelector('#main-content .split') && !!document.querySelector('[aria-label=Breadcrumb]')", first)
+            check("Only owned workspace links are present", "!document.body.innerText.includes('PRIVATE EXCLUDED') && document.querySelectorAll('#workspace-panel a').length===2", first)
+            check("Account has one existing sign-out action and no unsupported destinations", "document.querySelectorAll('form[action=\"/app/sign-out/\"]').length===1 && !document.querySelector('a[href*=\"/account/\"]') && !document.body.innerText.includes('Coming soon')", first)
+            shot(first, "desktop-light")
+            first.evaluate("document.querySelector('#account-trigger').focus()")
+            first.key("Enter")
+            first.wait("document.querySelector('#account-trigger').getAttribute('aria-expanded')==='true'")
+            check("Keyboard opening moves focus into account disclosure", "document.querySelector('#account-panel').contains(document.activeElement)", first)
+            first.key("Escape")
+            check("Escape dismisses and restores trigger focus", "document.activeElement.id==='account-trigger' && !document.querySelector('.account-disclosure').open", first)
+            first.click("#account-trigger")
+            first.key("Tab", shift=True)
+            check("Shift-Tab leaves disclosure through its trigger", "document.activeElement.id==='account-trigger' && !document.querySelector('.account-disclosure').open", first)
+            first.click("#account-trigger")
+            first.evaluate("document.querySelector('.sign-out').focus()")
+            first.key("Tab")
+            check("Tab leaves disclosure without trapping page focus", "!document.querySelector('.account-disclosure').open && !document.querySelector('#account-panel').contains(document.activeElement)", first)
+            first.click("#workspace-trigger")
+            check("Workspace disclosure has visible current-workspace indication", "!!document.querySelector('#workspace-panel [aria-current=page]')", first)
+            first.click("#account-trigger")
+            check("Opening account dismisses workspace disclosure", "!document.querySelector('.workspace-disclosure').open && document.querySelector('.account-disclosure').open", first)
+            first.click("h1")
+            check("Outside pointer dismisses disclosure", "!document.querySelector('.account-disclosure').open", first)
+            first.click("#nav-collapse")
+            first.click("#workspace-trigger")
+            check("Collapsed rail retains accessible names", "document.querySelector('#nav-collapse').getAttribute('aria-label')==='Expand sidebar' && !!document.querySelector('.ni[aria-label=Applications]')", first)
+            ax = first.command("Accessibility.getFullAXTree")["nodes"]
+            names = [node.get("name", {}).get("value") for node in ax if not node.get("ignored")]
+            check("Chromium accessibility tree names collapsed controls", json.dumps(
+                "Applications" in names and "Expand sidebar" in names and "Choose workspace. Current workspace: 2026 Job Search" in names), first)
+            check("Workspace panel escapes collapsed sidebar clipping", "(()=>{let p=document.querySelector('#workspace-panel'),r=p.getBoundingClientRect();return r.width>250&&r.left>=0&&r.right<=innerWidth&&p.contains(document.elementFromPoint(r.right-20,r.y+30))})()", first)
+            shot(first, "desktop-collapsed-workspaces")
+            first.key("Escape")
+            first.navigate(url)
+            check("Collapse preference survives reload", "document.body.classList.contains('collapsed')", first)
+            first.click("#nav-collapse")
+
+            second = tab()
+            viewport(second, 1440)
+            second.navigate(second_url)
+            check("Second tab uses second workspace", "document.body.innerText.includes('SECOND WORKSPACE ONLY') && !document.body.innerText.includes('Northstar Analytics')", second)
+            check("Original tab remains bound to first workspace", "document.body.innerText.includes('Northstar Analytics') && !document.body.innerText.includes('SECOND WORKSPACE ONLY')", first)
+            first.command("Page.bringToFront")
+            first.click("#workspace-trigger")
+            first.click(f'#workspace-panel a[href="/app/w/{info["second"]}/pipeline/"]')
+            first.wait("location.href===" + json.dumps(second_url))
+            check("Existing workspace links navigate correctly", "document.querySelector('#workspace-trigger').getAttribute('aria-label').includes('Research & product')", first)
+            first.navigate(url)
+
+            first.click("#account-trigger")
+            first.click('[data-theme-set="dark"]')
+            check("Explicit Dark theme applies", "document.documentElement.dataset.theme==='dark' && document.querySelector('[data-theme-set=dark]').checked", first)
+            second.wait("document.documentElement.dataset.theme==='dark'")
+            check("Appearance preference updates other tabs without changing workspace", "document.body.innerText.includes('SECOND WORKSPACE ONLY')", second)
+            first.key("Escape")
+            shot(first, "desktop-dark")
+            first.navigate(url)
+            check("Dark preference survives reload", "document.documentElement.dataset.theme==='dark'", first)
+            first.command("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "light"}]})
+            check("Explicit theme overrides system", "document.documentElement.dataset.theme==='dark'", first)
+            first.click("#account-trigger")
+            first.click('[data-theme-set="system"]')
+            check("System theme follows current light OS", "document.documentElement.dataset.theme==='light' && document.documentElement.dataset.themePreference==='system'", first)
+            first.command("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark"}]})
+            first.wait("document.documentElement.dataset.theme==='dark'")
+            check("System theme responds to OS change without reload", "document.querySelector('[data-theme-set=system]').checked", first)
+            first.click('[data-theme-set="light"]')
+            first.key("Escape")
+
+            viewport(first, 390, 844)
+            first.wait("document.querySelector('#app-sidebar').inert")
+            check("Mobile navigation is hidden and removed from keyboard traversal", "document.querySelector('#app-sidebar').inert && document.querySelector('#app-main').getBoundingClientRect().top===0", first)
+            check("Mobile Pipeline has no page-wide horizontal overflow", "document.documentElement.scrollWidth<=innerWidth", first)
+            shot(first, "mobile-light")
+            first.evaluate("document.querySelector('.title').textContent='LongRoleWithoutSpaces'.repeat(12)")
+            check("Long unbroken role text cannot widen mobile page", "document.documentElement.scrollWidth<=innerWidth", first)
+            first.click("#mobile-nav-toggle")
+            check("Drawer focuses navigation and makes main content inert", "document.querySelector('#app-main').inert && document.activeElement.hasAttribute('data-nav-close') && document.querySelector('#app-sidebar').getAttribute('aria-modal')==='true'", first)
+            first.evaluate("document.querySelector('.side .ni[aria-label=Applications]').focus()")
+            first.key("Tab")
+            check("Drawer wraps Tab at last control", "document.activeElement.classList.contains('brand')", first)
+            first.key("Tab", shift=True)
+            check("Drawer wraps Shift-Tab at first control", "document.activeElement.getAttribute('aria-label')==='Applications'", first)
+            shot(first, "mobile-navigation")
+            first.click("#workspace-trigger")
+            check("Mobile workspace panel stays within viewport", "(()=>{let r=document.querySelector('#workspace-panel').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight})()", first)
+            drawer_names = [node.get("name", {}).get("value") for node in first.command("Accessibility.getFullAXTree")["nodes"] if not node.get("ignored")]
+            check("Modal drawer owns accessible workspace links", json.dumps(
+                any(name and "Research & product" in name for name in drawer_names)), first)
+            first.key("Escape")
+            check("Disclosure Escape returns to drawer trigger", "document.activeElement.id==='workspace-trigger' && document.body.classList.contains('nav-open')", first)
+            first.key("Escape")
+            check("Drawer Escape restores header focus and page interaction", "document.activeElement.id==='mobile-nav-toggle' && !document.querySelector('#app-main').inert", first)
+            first.click("#mobile-nav-toggle")
+            first.command("Input.dispatchMouseEvent", {"type": "mousePressed", "button": "left", "clickCount": 1, "x": 375, "y": 400})
+            first.command("Input.dispatchMouseEvent", {"type": "mouseReleased", "button": "left", "clickCount": 1, "x": 375, "y": 400})
+            check("Scrim dismisses drawer", "!document.body.classList.contains('nav-open')", first)
+            first.click("#account-trigger")
+            viewport(first, 1024)
+            first.wait("!document.querySelector('.account-disclosure').open")
+            check("Breakpoint change restores account disclosure focus", "document.activeElement.id==='account-trigger'", first)
+            viewport(first, 390, 844)
+            first.click("#mobile-nav-toggle")
+            viewport(first, 1024)
+            first.wait("!document.querySelector('#app-main').inert")
+            check("Drawer-to-desktop transition restores navigation focus", "document.activeElement.id==='nav-collapse' && !document.querySelector('#app-sidebar').inert", first)
+            viewport(first, 390, 844)
+            first.wait("document.querySelector('#app-sidebar').inert && !document.querySelector('.account-disclosure').open")
+            first.click("#account-trigger")
+            first.wait(account_open)
+            first.click('[data-theme-set="dark"]')
+            check("Mobile account panel has keyboard focus", "document.querySelector('#account-panel').contains(document.activeElement)", first)
+            shot(first, "mobile-dark-account", required=account_open)
+            first.key("Escape")
+            check("Mobile account Escape dismisses and restores trigger focus", "!document.querySelector('.account-disclosure').open && document.querySelector('#account-panel').hidden && document.activeElement.id==='account-trigger'", first)
+            first.key("Enter")
+            first.wait(account_open)
+            check("Mobile account reopens by keyboard with focus inside", "document.querySelector('#account-panel').contains(document.activeElement)", first)
+            first.key("Escape")
+            for width in (320, 768, 1024):
+                viewport(first, width, 900)
+                first.wait("document.documentElement.clientWidth===" + str(width))
+                check(f"Responsive layout contains content at {width}px", "document.documentElement.scrollWidth<=innerWidth", first)
+            viewport(first, 1440)
+
+            first.navigate(url + "?q=Northstar&sort=company")
+            check("Existing search and sort still select expected application", "document.querySelectorAll('.row').length===1 && document.querySelector('#search-input').value==='Northstar' && document.querySelector('#sort-select').value==='company'", first)
+            first.evaluate("(()=>{let s=document.querySelector('.actions select[name=status]');s.value='interviewing';s.dispatchEvent(new Event('change',{bubbles:true}))})()")
+            first.wait("document.readyState==='complete' && document.querySelector('.actions select[name=status]')?.value==='interviewing'")
+            check("Existing manual-status form still submits", "document.querySelector('.pill').innerText==='Interviewing'", first)
+            first.click('form[action$="/follow-up/"] button')
+            first.wait("document.body.innerText.includes('Follow up')")
+            first.click('form[action$="/reset-clock/"] button')
+            first.wait("document.body.innerText.includes('Activity reset')")
+            check("Existing follow-up/reset forms still work", "document.body.innerText.includes('Follow up') && document.body.innerText.includes('Activity reset')", first)
+            first.navigate(url + "?view=kanban")
+            moved_id = first.evaluate("document.querySelector('.kc').getAttribute('data-id')")
+            first.evaluate("(()=>{let s=document.querySelector('.kc select');s.value='rejected';s.dispatchEvent(new Event('change',{bubbles:true}))})()")
+            first.wait("document.readyState==='complete' && !!document.querySelector('.col[data-status=rejected] .kc[data-id=\"" + moved_id + "\"]')")
+            check("Existing Kanban movement retains board view", "location.search.includes('view=kanban') && !!document.querySelector('.kb')", first)
+            for theme in ("light", "dark"):
+                first.click("#account-trigger")
+                first.click(f'[data-theme-set="{theme}"]')
+                first.key("Escape")
+                first.wait("document.documentElement.dataset.theme===" + json.dumps(theme))
+                kanban_contrast(first, theme)
+                shot(first, "desktop-" + theme + "-kanban")
+            check("Pipeline actions do not affect another workspace", "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.applications.filter(a=>a.workspace!==" + str(info["workspace"]) + ").every(a=>!a.next_action&&!a.manual_status))", first)
+            viewport(first, 390, 844)
+            check("Kanban overflow stays inside board on mobile", "document.documentElement.scrollWidth<=innerWidth && document.querySelector('.kb').scrollWidth>document.querySelector('.kb').clientWidth", first)
+            shot(first, "mobile-kanban")
+            first.command("Page.navigate", {"url": origin + "/__fixture/feedback/"})
+            first.wait("document.readyState==='complete' && !!document.querySelector('[role=alert]')")
+            check("Feedback is announced and escaped", "document.querySelector('[role=alert]').textContent.includes('<script>') && !document.querySelector('.shell-messages script') && !!document.querySelector('.shell-message[role=status]')", first)
+
+            restricted = tab()
+            viewport(restricted, 1440)
+            restricted.command("Page.addScriptToEvaluateOnNewDocument", {"source": "Storage.prototype.getItem=function(){throw new Error('fixture storage blocked')};Storage.prototype.setItem=function(){throw new Error('fixture storage blocked')}"})
+            restricted.navigate(url)
+            restricted.click("#account-trigger")
+            restricted.click('[data-theme-set="light"]')
+            check("Shell works when browser storage is unavailable", "document.documentElement.dataset.theme==='light' && document.querySelector('.account-disclosure').open", restricted)
+            no_script = tab()
+            viewport(no_script, 1440)
+            no_script.command("Emulation.setScriptExecutionDisabled", {"value": True})
+            no_script.navigate(url)
+            no_script.click("#workspace-trigger")
+            check("Native workspace disclosure remains usable without JavaScript", "document.querySelector('.workspace-disclosure').open && !!document.querySelector('#workspace-panel a[href]')", no_script)
+
+            check("Sign out without CSRF is still rejected", "fetch('/app/sign-out/',{method:'POST'}).then(r=>r.status===403)", first)
+            first.click("#account-trigger")
+            first.click(".sign-out")
+            first.wait("location.pathname==='/' && document.body.innerText.includes('signed-out fixture')")
+            check("Existing account sign-out ends the session", "fetch('/app/').then(r=>r.url.endsWith('/?next=/app/'))", first)
+            login(first, "ui01-empty")
+            first.navigate(origin + "/app/")
+            check("No-workspace page renders shell without creating data", "document.body.innerText.includes('No tracker yet') && document.querySelectorAll('#workspace-panel a').length===0 && !document.querySelector('a[href*=\"/app/w/\"]')", first)
+            shot(first, "mobile-no-workspace")
+            check("No uncaught JavaScript errors in enhanced fixture tabs", json.dumps(not any(b.exceptions for b in browsers)), first)
+            print(f"TOTAL {len(results)} PASS {sum(r['passed'] for r in results)}", flush=True)
+    finally:
+        for browser in browsers:
+            browser.sock.close()
+        for process in reversed(processes):
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        for handle in handles:
+            handle.close()
+        (artifacts / "results.json").write_text(json.dumps(results, indent=2))
+        (artifacts / "browser-exceptions.json").write_text(json.dumps([b.exceptions for b in browsers], indent=2))
+
+
+if __name__ == "__main__":
+    main()

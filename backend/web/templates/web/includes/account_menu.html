@@ -1,0 +1,20 @@
+{% load gateway_forms %}
+<details class="disclosure account-disclosure" data-disclosure>
+  <summary class="account-trigger" id="account-trigger" aria-label="Account menu for {{ account_name }}" aria-controls="account-panel" title="Account menu">
+    <span aria-hidden="true">{{ account_initial }}</span>
+  </summary>
+  <div class="disclosure-panel account-panel" id="account-panel" aria-labelledby="account-panel-title">
+    <div class="panel-heading" id="account-panel-title">Your account</div>
+    <div class="account-identity"><strong>{{ account_name }}</strong>{% if request.user.email %}<span>{{ request.user.email }}</span>{% endif %}</div>
+    <fieldset class="theme-options">
+      <legend>Appearance</legend>
+      <label><input type="radio" name="shell-theme" value="system" data-theme-set="system" checked> System</label>
+      <label><input type="radio" name="shell-theme" value="light" data-theme-set="light"> Light</label>
+      <label><input type="radio" name="shell-theme" value="dark" data-theme-set="dark"> Dark</label>
+    </fieldset>
+    <form method="post" action="{% url 'web:sign-out' %}" class="sign-out-form">
+      {% csrf_token %}{% gateway_context %}
+      <button class="panel-link sign-out" type="submit"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 4H4v16h5M14 8l4 4-4 4M8 12h10"/></svg>Sign out</button>
+    </form>
+  </div>
+</details>

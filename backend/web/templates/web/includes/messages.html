@@ -1,0 +1,7 @@
+{% if messages %}
+  <section class="shell-messages" aria-label="Notifications">
+    {% for message in messages %}
+      <div class="shell-message{% if message.level >= 40 %} error{% endif %}" role="{% if message.level >= 40 %}alert{% else %}status{% endif %}">{{ message }}</div>
+    {% endfor %}
+  </section>
+{% endif %}

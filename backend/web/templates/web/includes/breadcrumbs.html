@@ -1,0 +1,8 @@
+<nav class="breadcrumbs" aria-label="Breadcrumb">
+  <ol>
+    {% if workspace %}
+      <li><a href="{% url 'web:pipeline' workspace.pk %}" title="{{ workspace.name }}">{{ workspace.name }}</a></li>
+      <li aria-current="page">Applications</li>
+    {% else %}<li aria-current="page">Workspaces</li>{% endif %}
+  </ol>
+</nav>

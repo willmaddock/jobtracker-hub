@@ -1,0 +1,16 @@
+<header class="top">
+  <div class="header-context">
+    <button class="icon-button mobile-nav-toggle" type="button" id="mobile-nav-toggle" aria-label="Open navigation" aria-expanded="false" aria-controls="app-sidebar"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    {% include 'web/includes/breadcrumbs.html' %}
+  </div>
+  {% if shell_search %}
+    <form class="search" method="get" role="search">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+      <input id="search-input" name="q" value="{{ q }}" placeholder="Search {{ total }} application{{ total|pluralize }}…" aria-label="Search applications">
+      <span class="search-shortcut" aria-hidden="true">⌘ K</span>
+      <input type="hidden" name="view" value="{{ view }}"><input type="hidden" name="sort" value="{{ sort }}">
+      {% if show_archived %}<input type="hidden" name="archived" value="1">{% endif %}
+    </form>
+  {% endif %}
+  {% include 'web/includes/account_menu.html' %}
+</header>

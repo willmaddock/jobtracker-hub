@@ -156,3 +156,98 @@ class PipelineViewAndActionTests(TestCase):
         self.client.force_login(self.owner)
         response = self.act(self.a, "reset-clock", {"next": "https://evil.example/"})
         self.assertEqual(response["Location"], self.url())
+
+
+class SharedShellTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = User.objects.create_user(
+            "shell-owner", password="fixture", first_name="Demo", last_name="User", email="demo@example.test")
+        cls.other = User.objects.create_user("shell-other", password="fixture")
+        cls.first = Workspace.objects.create(owner=cls.owner, name="Search A")
+        cls.second = Workspace.objects.create(owner=cls.owner, name="Search B")
+        cls.private = Workspace.objects.create(owner=cls.other, name="Private workspace")
+        cls.application = Application.objects.create(
+            workspace=cls.first, section="applications", company="Shell Example", role_label="Analyst", status="applied")
+
+    def page(self, workspace=None):
+        self.client.force_login(self.owner)
+        return self.client.get(reverse("web:pipeline", args=[(workspace or self.first).pk]))
+
+    def test_workspace_disclosure_exposes_only_owned_explicit_urls(self):
+        response = self.page()
+        self.assertContains(response, 'aria-label="Workspaces"')
+        self.assertContains(response, reverse("web:pipeline", args=[self.first.pk]))
+        self.assertContains(response, reverse("web:pipeline", args=[self.second.pk]))
+        self.assertNotContains(response, reverse("web:pipeline", args=[self.private.pk]))
+        self.assertNotContains(response, "Private workspace")
+        self.assertContains(response, "Current workspace: Search A")
+        other_tab = self.client.get(reverse("web:pipeline", args=[self.second.pk]))
+        self.assertContains(other_tab, "Current workspace: Search B")
+        self.assertContains(self.client.get(reverse("web:pipeline", args=[self.first.pk])), "Current workspace: Search A")
+
+    def test_shell_provides_named_landmarks_and_existing_navigation(self):
+        response = self.page()
+        for text in ('Skip to content', 'id="main-content"', 'aria-label="Breadcrumb"',
+                     'aria-label="Main navigation"', 'aria-label="Applications"',
+                     'aria-label="Account menu for Demo User"', 'aria-label="Open navigation"',
+                     'aria-label="Collapse sidebar"'):
+            self.assertContains(response, text)
+        for template in ("sidebar", "header", "workspace_menu", "account_menu", "breadcrumbs", "messages"):
+            self.assertTemplateUsed(response, f"web/includes/{template}.html")
+        self.assertContains(response, "Shell Example")
+        self.assertContains(response, "Follow Up (+7d)")
+
+    def test_account_disclosure_has_no_unsupported_destinations(self):
+        response = self.page()
+        self.assertContains(response, "demo@example.test")
+        self.assertContains(response, 'value="system"')
+        self.assertContains(response, 'value="light"')
+        self.assertContains(response, 'value="dark"')
+        self.assertContains(response, f'action="{reverse("web:sign-out")}"', count=1)
+        self.assertContains(response, 'aria-disabled="true" title="Coming soon">+ Start Fresh')
+        for text in ("+ New application", "/app/account/", "/app/workspaces/new/"):
+            self.assertNotContains(response, text)
+
+    def test_workspace_less_home_still_has_identity_and_safe_shell(self):
+        user = User.objects.create_user("empty-shell", password="fixture")
+        self.client.force_login(user)
+        response = self.client.get(reverse("web:home"))
+        self.assertContains(response, "No tracker yet")
+        self.assertContains(response, "Account menu for empty-shell")
+        self.assertNotContains(response, '/app/w/')
+        self.assertFalse(user.workspaces.exists())
+
+    def test_identity_and_workspace_labels_are_escaped(self):
+        self.owner.first_name = '<img src=x onerror=alert(1)>'
+        self.owner.save(update_fields=["first_name"])
+        self.first.name = '<script>not executable</script>'
+        self.first.save(update_fields=["name"])
+        response = self.page()
+        self.assertContains(response, "&lt;script&gt;not executable&lt;/script&gt;")
+        self.assertNotContains(response, "<script>not executable</script>")
+        self.assertNotContains(response, '<img src=x onerror=alert(1)>')
+
+    def test_feedback_is_escaped_and_announces_error_or_status(self):
+        from django.contrib.messages import ERROR, SUCCESS
+        from django.contrib.messages.storage.base import Message
+        from django.template.loader import render_to_string
+
+        html = render_to_string("web/includes/messages.html", {"messages": [
+            Message(SUCCESS, "Saved fixture"), Message(ERROR, "<script>unsafe</script>")]})
+        self.assertIn('role="status"', html)
+        self.assertIn('role="alert"', html)
+        self.assertIn("&lt;script&gt;unsafe&lt;/script&gt;", html)
+        self.assertNotIn("<script>unsafe</script>", html)
+
+    def test_account_sign_out_retains_csrf_enforcement(self):
+        from django.test import Client
+
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.owner)
+        page = client.get(reverse("web:pipeline", args=[self.first.pk]))
+        self.assertContains(page, 'name="csrfmiddlewaretoken"')
+        self.assertEqual(client.post(reverse("web:sign-out")).status_code, 403)
+        self.assertEqual(client.post(reverse("web:sign-out"), {
+            "csrfmiddlewaretoken": client.cookies["csrftoken"].value}).status_code, 302)
+        self.assertNotIn("_auth_user_id", client.session)

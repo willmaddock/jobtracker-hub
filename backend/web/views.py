@@ -23,7 +23,7 @@ SORTS = [("recent", "Recently applied"), ("company", "Company A to Z"), ("quiet"
 
 # (key, label, icon path, ready)
 NAV = [
-    ("pipeline", "Pipeline", "M4 20V10M10 20V4M16 20v-7M22 20H2", True),
+    ("pipeline", "Applications", "M4 20V10M10 20V4M16 20v-7M22 20H2", True),
     ("attention", "Needs Attention", "M12 3l10 18H2zM12 10v5M12 18h.01", False),
     ("browse", "Browse by Section", "M3 6a2 2 0 012-2h4l2 3h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z", False),
     ("search-hub", "Search Hub", "M12 8v4M12 12l-6 5M12 12l6 5M12 4m-2 0a2 2 0 104 0 2 2 0 10-4 0M5 19m-2 0a2 2 0 104 0 2 2 0 10-4 0M19 19m-2 0a2 2 0 104 0 2 2 0 10-4 0", False),
@@ -38,6 +38,7 @@ def _owned_workspace(request, workspace_id):
 
 
 def _shell(request, workspace, active, attention_count=0):
+    account_name = request.user.get_full_name().strip() or request.user.get_username()
     return {
         "workspace": workspace,
         "workspaces": request.user.workspaces.all(),
@@ -45,6 +46,8 @@ def _shell(request, workspace, active, attention_count=0):
                  "badge": attention_count if k == "attention" and attention_count else None}
                 for k, lab, i, r in NAV],
         "year": timezone.now().year,
+        "account_name": account_name,
+        "account_initial": account_name[:1].upper(),
     }
 
 
@@ -52,7 +55,7 @@ def _shell(request, workspace, active, attention_count=0):
 def home(request):
     workspace = request.user.workspaces.first()
     if workspace is None:
-        return render(request, "web/no_workspace.html")
+        return render(request, "web/no_workspace.html", _shell(request, None, None))
     return redirect("web:pipeline", workspace_id=workspace.pk)
 
 
