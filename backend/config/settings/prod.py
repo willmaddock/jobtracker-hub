@@ -258,11 +258,17 @@ if _email_codes == "true":
 # same mail settings as emailed codes, so a half-set configuration refuses to start.
 EMAIL_SIGNIN_ENABLED = False
 EMAIL_SIGNUP_OPEN = False
+ADMIN_ONLY_ACCOUNT_PROVISIONING = True
 EMAIL_SIGNIN_SATISFIES_MFA = False
 for _name in ("EMAIL_SIGNIN_ENABLED", "EMAIL_SIGNUP_OPEN", "EMAIL_SIGNIN_SATISFIES_MFA"):
     _value = os.environ.get(_name, "")
     if _value not in ("", "true", "false"):
         _invalid(_name)
+    if _name == "EMAIL_SIGNUP_OPEN" and _value == "true":
+        raise ImproperlyConfigured(
+            "Production configuration requires administrator-only account provisioning; "
+            "EMAIL_SIGNUP_OPEN must be unset or false."
+        ) from None
     globals()[_name] = _value == "true"
 if EMAIL_SIGNIN_ENABLED and not MFA_EMAIL_FROM:
     _invalid("EMAIL_SIGNIN_ENABLED")  # needs MFA_EMAIL_CODES_ENABLED=true and its mail settings

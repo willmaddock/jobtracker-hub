@@ -23,6 +23,19 @@ See `deploy/env.example`. `prod.py` loads no `.env` file; inject variables from 
 Manager/SSM. It rejects `DATABASE_URL`, `DJANGO_DB_ENGINE` and `DJANGO_CSRF_TRUSTED_ORIGINS`.
 Use an IAM role for S3 instead of static keys where possible.
 
+Private hosting requires administrator-created accounts. Production accepts unset, empty or
+`false` for `EMAIL_SIGNUP_OPEN`; explicit `true` raises `ImproperlyConfigured` at settings load,
+even if primary email sign-in is disabled. Remove or close an incompatible flag before rolling
+out web, worker, scheduler or one-off tasks: each process must load the admitted configuration.
+The trusted `ADMIN_ONLY_ACCOUNT_PROVISIONING` policy is fixed on in production and cannot be
+disabled by an environment variable. The shared email service also blocks public provisioning
+if a runtime signup flag is forced on. Existing eligible accounts can still use configured
+primary email sign-in, with existing MFA/enrollment requirements.
+
+This correction does not delete existing users/workspaces, migrate data, synchronize stores
+or automatically clean up historical signup accounts. Isolated development/test profiles retain
+an explicit historical signup exception; they must not be deployed as a private-hosted service.
+
 ## Decisions taken (owner delegated; implemented in `backend/config/settings/prod.py`)
 1. **TLS/proxy:** option A, opt-in `DJANGO_BEHIND_TLS_PROXY=true` (see
    `DEPLOYMENT_PROXY_TLS_PROPOSAL.md`). With it on, `X-Forwarded-Proto: https` is trusted and
@@ -50,9 +63,19 @@ It does not cover: RDS database TLS, IAM-role S3 access, ALB security groups, or
 Run as one-off tasks using the same image and environment as web:
 1. `python manage.py migrate`
 2. `python manage.py createsuperuser` (the operator account, used for `/admin/`)
-3. Sign in at `/admin/`, create the product user (Users -> Add), set a password; the user then
-   signs in at the app root and creates their workspace there.
+3. Sign in at the app root and complete the operator's existing MFA/enrollment flow, then open
+   `/admin/`, create the product user (Users -> Add), set a password and, for primary email
+   sign-in, their email address. The user then signs in at the app root and creates a workspace.
 Keep the superuser separate from product users.
+
+The local Docker stack also uses production settings: signup is closed. Create product users
+through the administrator rather than entering an unknown email. Account provisioning does not
+automatically create a default workspace; authenticated users retain explicit workspace creation.
+
+Normal unknown-email requests keep the generic acknowledgment and matching resend limits.
+Existing limitation, unchanged by provisioning enforcement: an SMTP delivery failure returns
+`502 email_code_send_failed` for a deliverable address, while an unknown closed-signup address
+returns `200`. Do not claim indistinguishable responses during delivery failures.
 
 ## Still open / not verified
 - The Docker image was not built here; nothing was run against RDS, S3, Redis or an ALB.

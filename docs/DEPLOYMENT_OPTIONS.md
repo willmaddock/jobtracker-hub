@@ -28,7 +28,7 @@ Two different designs currently live in one repository. They do not fit together
 3. **S3 does not cover gateway data.** The S3 settings apply to Django's own file storage. Gateway users' documents are written by the private process to local disk. [read]
 4. **More than one container cannot share users.** Each private process listens on that container's own `127.0.0.1`, and the port is recorded in a shared file. A second container reading that file would connect to its own loopback. [inferred]
 5. **Stale docs (fixed).** `README.md` and `docs/DEPLOYMENT.md` named `docker-compose.yml`; the file in the repo is `docker-compose.local.yml`. Corrected in `9c08122`. [read]
-6. **Sign-up policy differs.** `DEPLOYMENT.md` assumes administrator-created accounts and no signup; the local compose file turns on `EMAIL_SIGNUP_OPEN` so an unknown address creates an account. [read]
+6. **Historical sign-up difference, resolved by SEC-PROV-01.** Private hosting requires administrator-created accounts. Production rejects `EMAIL_SIGNUP_OPEN=true`, and the shared service blocks public provisioning. Local compose uses production settings and now closes signup; existing eligible accounts can still sign in by email. Isolated development/test signup compatibility remains explicit. Remove/close incompatible flags before rollout; no existing accounts/workspaces are deleted and no data migration or cleanup runs automatically.
 7. **Other branches ride along.** `feature/gateway` sits on top of `feature/django-templates-app` and `feature/email-signin-theme`; merging it brings their commits to `main`. [read: `git log main..feature/gateway`]
    The `django-migration` branch was compared on 2026-11-08 by file content (the zips carry no Git history): the four domain apps (`applications`, `documents`, `postings`, `email_sync`) and `docs/DJANGO_MIGRATION_STATUS.md` are identical, nothing appears only on `django-migration`, and the differences are additions on `feature/gateway` (sign-in, MFA, passkeys, gateway, web templates, Docker files). So `feature/gateway` contains it. Strong evidence, not proof: the 25 lines replaced in `_app/frontend/index.html` were not checked one by one. The status document still names `django-migration` as the authoritative branch and should be updated. [read]
 8. **A templates route is already approved.** `docs/DJANGO_TEMPLATES_PLAN.md` (approved 2026-11-07) builds a normal Django app with server-rendered templates instead of porting the React page, and starts fresh on the hosted instance. It departs from Decisions 2 and 8. See Option 5. [read]
@@ -79,7 +79,7 @@ Option 1 if something needs to be online soon. For the longer-term hosted produc
 - [ ] Gateway tests pass (`pytest`), and the full suite is run once on the target Python version
 - [ ] Per-user private process memory measured; instance size chosen from that
 - [ ] HTTPS end to end, then HSTS enabled (`docs/DEPLOYMENT.md` records HSTS as deliberately deferred until HTTPS works end to end)
-- [ ] Real email sending configured (the product currently prints sign-in codes to the console in dev); sign-up policy decided (open or invite only)
+- [ ] Real email sending configured (development prints sign-in codes to the console); administrator-only hosted provisioning is enforced, with operator provisioning verified in staging
 - [ ] Backups and a restore test of the data disk or database
 - [ ] `jth_stop_backends` scheduled
 - [ ] Diagnostics row and other blocked endpoints confirmed hidden in a browser (the hide-diagnostics change is not browser-tested)

@@ -9,11 +9,13 @@ surface: list/create/rename/delete, all ownership-scoped.
 from __future__ import annotations
 
 from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework import status
-from rest_framework.test import APITestCase
+from rest_framework.test import APIClient, APITestCase
 
 from accounts.models import Workspace
+from accounts.tests_mfa_login import HttpMixin, make_enrolled
 
 
 class WorkspaceAPITestCase(APITestCase):
@@ -105,3 +107,52 @@ class DeleteWorkspaceTests(WorkspaceAPITestCase):
         )
         self.client.delete(self.detail_url(self.workspace.id))
         self.assertFalse(JobPosting.objects.filter(id=posting.id).exists())
+
+
+@override_settings(ADMIN_ONLY_ACCOUNT_PROVISIONING=True, EMAIL_SIGNUP_OPEN=True, MFA_REQUIRED=True)
+class AdministratorProvisioningTests(HttpMixin, TestCase):
+    def setUp(self):
+        self.client = APIClient(enforce_csrf_checks=True)
+        self.operator, self.secret, _ = make_enrolled('operator')
+        self.operator.is_staff = self.operator.is_superuser = True
+        self.operator.save(update_fields=['is_staff', 'is_superuser'])
+        self.url = reverse('admin:accounts_user_add')
+        self.form = {'username': 'admin-provisioned', 'usable_password': 'true',
+                     'password1': 'Disposable-provisioned-password-582!',
+                     'password2': 'Disposable-provisioned-password-582!', '_save': 'Save'}
+
+    def test_verified_administrator_can_provision_without_creating_default_workspace(self):
+        self.assertEqual(self.login('operator').status_code, 200)
+        self.assertEqual(self.post('/api/auth/mfa/verify', {'code': self.code_now(self.secret)}).status_code, 200)
+        token = self.client.get('/api/auth/csrf').json()['csrfToken']
+        response = self.client.post(self.url, self.form, HTTP_X_CSRFTOKEN=token)
+        self.assertEqual(response.status_code, 302, response.content)
+        user = get_user_model().objects.get(username='admin-provisioned')
+        self.assertTrue(user.check_password(self.form['password1']))
+        self.assertFalse(Workspace.objects.filter(owner=user).exists())
+        self.assertFalse(user.is_staff)
+
+    def test_anonymous_and_mfa_restricted_operators_cannot_provision(self):
+        for restricted in (False, True):
+            with self.subTest(restricted=restricted):
+                if restricted:
+                    self.client.force_login(self.operator)
+                token = self.client.get('/api/auth/csrf').json()['csrfToken']
+                self.assertEqual(self.client.get(self.url).status_code, 302)
+                self.assertEqual(self.client.post(self.url, self.form, HTTP_X_CSRFTOKEN=token).status_code, 302)
+                self.assertFalse(get_user_model().objects.filter(username='admin-provisioned').exists())
+                self.assertFalse(Workspace.objects.exists())
+
+    def test_verified_product_user_can_create_only_an_owned_workspace(self):
+        user, secret, _ = make_enrolled('product')
+        self.login(user.username)
+        self.post('/api/auth/mfa/verify', {'code': self.code_now(secret)})
+        response = self.post('/api/workspaces/', {'name': 'Explicit workspace', 'owner': self.operator.pk})
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(Workspace.objects.get(pk=response.json()['id']).owner, user)
+        denied = self.client.get(self.url)
+        self.assertEqual(denied.status_code, 302)
+        self.assertTrue(denied['Location'].startswith(reverse('admin:login') + '?next='))
+        token = self.client.get('/api/auth/csrf').json()['csrfToken']
+        self.assertEqual(self.client.post(self.url, self.form, HTTP_X_CSRFTOKEN=token).status_code, 302)
+        self.assertFalse(get_user_model().objects.filter(username='admin-provisioned').exists())

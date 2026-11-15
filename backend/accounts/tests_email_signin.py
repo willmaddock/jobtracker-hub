@@ -17,7 +17,9 @@ from . import email_signin
 from .models import EmailCode, MfaDevice, SignInCode, User, Workspace
 from .tests_mfa_login import HttpMixin, make_enrolled
 
-SETTINGS = dict(EMAIL_SIGNIN_ENABLED=True, EMAIL_SIGNUP_OPEN=True, MFA_EMAIL_FROM="no-reply@example.test")
+# Historical isolated development compatibility, never the production provisioning policy.
+SETTINGS = dict(EMAIL_SIGNIN_ENABLED=True, EMAIL_SIGNUP_OPEN=True,
+                ADMIN_ONLY_ACCOUNT_PROVISIONING=False, MFA_EMAIL_FROM="no-reply@example.test")
 ADDRESS = "newcomer@example.test"
 
 
@@ -47,6 +49,7 @@ class Base(HttpMixin, TestCase):
 
 @override_settings(**SETTINGS)
 class SignUpAndSignInTests(Base):
+    """Development-only signup compatibility; production prevention is tested separately."""
     def test_options_follow_settings(self):
         self.assertEqual(self.client.get("/api/auth/options").json(), {"email_signin": True, "signup_open": True})
         with override_settings(EMAIL_SIGNUP_OPEN=False):
@@ -260,6 +263,157 @@ class ThrottleTests(Base):
         for index in range(3):
             self.assertEqual(self.start(f"user{index}@example.test").status_code, 200)
         self.assertEqual(self.start("user9@example.test").status_code, 429)
+
+
+@override_settings(**{**SETTINGS, 'ADMIN_ONLY_ACCOUNT_PROVISIONING': True,
+                      'MAILERS': {'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}}})
+class AdministratorOnlyProvisioningTests(Base):
+    """Hosted policy wins even over a forced runtime open-signup flag."""
+
+    def test_unknown_requests_and_direct_service_calls_never_provision(self):
+        self.assertEqual(self.client.get('/api/auth/options').json(),
+                         {'email_signin': True, 'signup_open': False})
+        for index in range(2):
+            self.assertEqual((self.start().status_code, len(mail.outbox)), (200, 0))
+            row = SignInCode.objects.latest('created_at')
+            self.assertIsNotNone(row.used_at)
+            self.assertEqual(self.verify('123456').status_code, 401)
+            self.backdate()
+        email_signin.request_code('direct@example.test')
+        with self.assertRaises(email_signin.InvalidCode):
+            email_signin.verify_code('direct@example.test', '123456')
+        self.assertFalse(User.objects.exists())
+        self.assertFalse(Workspace.objects.exists())
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_missing_and_invalid_policy_fail_closed(self):
+        for policy in (None, '', 'false', 'true', 0, 1, [], {}):
+            with self.subTest(policy=policy), override_settings(ADMIN_ONLY_ACCOUNT_PROVISIONING=policy):
+                self.assertFalse(email_signin.signup_open())
+                self.assertEqual(email_signin.lookup(ADDRESS), ('blocked', None))
+        with override_settings():
+            delattr(email_signin.settings, 'ADMIN_ONLY_ACCOUNT_PROVISIONING')
+            self.assertFalse(email_signin.signup_open())
+            self.assertEqual(email_signin.lookup(ADDRESS), ('blocked', None))
+
+    def test_codes_issued_before_either_policy_or_signup_closure_cannot_provision(self):
+        for closure in ({'ADMIN_ONLY_ACCOUNT_PROVISIONING': True}, {'EMAIL_SIGNUP_OPEN': False}):
+            with self.subTest(closure=closure):
+                self.backdate()
+                with override_settings(ADMIN_ONLY_ACCOUNT_PROVISIONING=False):
+                    self.start()
+                    code = last_code()
+                    with override_settings(**closure):
+                        response = self.verify(code)
+                self.assertEqual((response.status_code, response.json()['code']), (401, 'email_code_invalid'))
+                self.assertFalse(User.objects.exists())
+                self.assertFalse(Workspace.objects.exists())
+                self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_final_creation_guard_rejects_stale_new_account_eligibility(self):
+        with override_settings(ADMIN_ONLY_ACCOUNT_PROVISIONING=False):
+            self.start()
+            code = last_code()
+        # A stale eligibility result cannot bypass the independent write-boundary guard.
+        with mock.patch('accounts.email_signin.lookup', return_value=('new', None)):
+            with CaptureQueriesContext(connection) as queries:
+                with self.assertRaises(email_signin.InvalidCode):
+                    email_signin.verify_code(ADDRESS, code)
+        tables = (User._meta.db_table, Workspace._meta.db_table)
+        self.assertFalse([q['sql'] for q in queries if q['sql'].lower().startswith('insert')
+                          and any(table in q['sql'] for table in tables)])
+        self.assertFalse(User.objects.exists())
+        self.assertFalse(Workspace.objects.exists())
+
+    def test_account_changes_after_code_issuance_do_not_fall_through_to_signup(self):
+        for change in ('deleted', 'inactive', 'ambiguous', 'changed_email'):
+            with self.subTest(change=change):
+                address = f'{change}@example.test'
+                user = User.objects.create_user(change, email=address)
+                self.start(address)
+                code = last_code()
+                if change == 'deleted':
+                    user.delete()
+                elif change == 'inactive':
+                    User.objects.filter(pk=user.pk).update(is_active=False)
+                elif change == 'ambiguous':
+                    User.objects.create_user('duplicate', email=address)
+                else:
+                    User.objects.filter(pk=user.pk).update(email='changed@example.test')
+                counts = (User.objects.count(), Workspace.objects.count())
+                response = self.verify(code, address)
+                self.assertEqual((response.status_code, response.json()['code']), (401, 'email_code_invalid'))
+                self.assertEqual((User.objects.count(), Workspace.objects.count()), counts)
+                self.assertNotIn('_auth_user_id', self.client.session)
+                self.assertNotIn('mfa_pending', self.client.session)
+
+    def test_existing_accounts_retain_optional_required_and_policy_accepted_completion(self):
+        user = User.objects.create_user('provisioned', email=ADDRESS)
+        for required, satisfies in ((False, False), (True, False), (True, True)):
+            with self.subTest(required=required, satisfies=satisfies), override_settings(
+                    MFA_REQUIRED=required, EMAIL_SIGNIN_SATISFIES_MFA=satisfies):
+                self.client = APIClient(enforce_csrf_checks=True)
+                self.backdate()
+                done = self.sign_in()
+                self.assertEqual(done.status_code, 200)
+                self.assertIs(done.json()['new_account'], False)
+                self.assertEqual(done.json()['id'], user.pk)
+                if required and not satisfies:
+                    self.assertIs(done.json()['mfa_enrollment_required'], True)
+                    self.assertNotIn('workspaces', done.json())
+                    self.assertEqual(self.client.get('/api/workspaces/').status_code, 403)
+                else:
+                    self.assertEqual(done.json()['workspaces'], [])
+                    self.assertEqual(self.client.get('/api/workspaces/').status_code, 200)
+                self.assertEqual(User.objects.count(), 1)
+                self.assertFalse(Workspace.objects.exists())
+
+    def test_generic_acknowledgment_and_resend_headers_remain_equal(self):
+        User.objects.create_user('known', email=ADDRESS)
+        now = timezone.now()
+        with mock.patch('accounts.email_signin.timezone.now', return_value=now):
+            for address in (ADDRESS, 'unknown@example.test'):
+                response = self.start(address)
+                self.assertEqual((response.status_code, response.json()), (200, {'sent': True}))
+                self.assertIn('no-store', response['Cache-Control'])
+                again = self.start(address)
+                self.assertEqual((again.status_code, again.json()['code'], again['Retry-After']),
+                                 (429, 'email_code_wait', '60'))
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual((User.objects.count(), Workspace.objects.count()), (1, 0))
+
+    @override_settings(MFA_REQUIRED=True, MFA_EMAIL_CODES_ENABLED=True)
+    def test_existing_enrolled_account_keeps_independent_factors_and_restricted_metadata(self):
+        user, secret, recovery = make_enrolled('provisioned-enrolled')
+        user.email = ADDRESS
+        user.save(update_fields=['email'])
+        MfaDevice.objects.filter(user=user).update(email_codes_address=ADDRESS)
+        workspace = Workspace.objects.create(owner=user, name='Private provisioned workspace')
+        for code in (self.code_now(secret), recovery[0]):
+            self.client = APIClient(enforce_csrf_checks=True)
+            self.backdate()
+            response = self.sign_in()
+            self.assertEqual(response.json(), {'mfa_required': True, 'passkey_available': False,
+                                                'email_code_available': False})
+            self.assertNotIn('workspaces', response.json())
+            for path, payload in (('/api/auth/mfa/email/send', {}),
+                                  ('/api/auth/mfa/email/verify', {'code': '123456'})):
+                denied = self.post(path, payload)
+                self.assertEqual((denied.status_code, denied.json()['code']), (403, 'mfa_method_not_allowed'))
+            done = self.post('/api/auth/mfa/verify', {'code': code})
+            self.assertEqual(done.status_code, 200, done.content)
+            self.assertEqual([w['id'] for w in done.json()['workspaces']], [workspace.pk])
+        self.assertEqual((User.objects.count(), Workspace.objects.count()), (1, 1))
+
+    def test_existing_smtp_failure_distinction_is_unchanged(self):
+        User.objects.create_user('known', email=ADDRESS)
+        with mock.patch('accounts.email_signin.EmailMessage.send', side_effect=OSError('synthetic failure')):
+            known, unknown = self.start(), self.start('unknown@example.test')
+        self.assertEqual((known.status_code, known.json()['code']), (502, 'email_code_send_failed'))
+        self.assertEqual((unknown.status_code, unknown.json()), (200, {'sent': True}))
+        self.assertFalse(SignInCode.objects.filter(address=ADDRESS).exists())
+        self.assertEqual((User.objects.count(), Workspace.objects.count()), (1, 0))
 
 
 class UnitTests(TestCase):

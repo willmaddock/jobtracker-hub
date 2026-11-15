@@ -4,6 +4,7 @@ import base64
 import itertools
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -158,6 +159,7 @@ django.setup()
 from django.conf import settings
 from django.core.checks import run_checks
 result = {"enabled": settings.MFA_EMAIL_CODES_ENABLED, "from": settings.MFA_EMAIL_FROM,
+          "admin_only": settings.ADMIN_ONLY_ACCOUNT_PROVISIONING,
           "signin": [settings.EMAIL_SIGNIN_ENABLED, settings.EMAIL_SIGNUP_OPEN, settings.EMAIL_SIGNIN_SATISFIES_MFA],
           "mailer": settings.MAILERS["default"],
           "deploy_errors": [m.id for m in run_checks(include_deployment_checks=True) if m.level >= 40]}
@@ -591,11 +593,44 @@ result = {
         completed, data = self.run_child(EMAIL_CODE_SETTINGS)
         self.assertEqual(completed.returncode, 0, data)
         self.assertEqual(data['result']['signin'], [False, False, False])
+        self.assertIs(data['result']['admin_only'], True)
         completed, data = self.run_child(EMAIL_CODE_SETTINGS, changes={
-            **EMAIL_CODES_ON, 'EMAIL_SIGNIN_ENABLED': 'true', 'EMAIL_SIGNUP_OPEN': 'true'})
+            **EMAIL_CODES_ON, 'EMAIL_SIGNIN_ENABLED': 'true', 'EMAIL_SIGNUP_OPEN': 'false'})
         self.assertEqual(completed.returncode, 0, data)
-        self.assertEqual(data['result']['signin'], [True, True, False])
+        self.assertEqual(data['result']['signin'], [True, False, False])
         self.refusal(changes={'EMAIL_SIGNIN_ENABLED': 'true'}, message='Production configuration has invalid EMAIL_SIGNIN_ENABLED.')
         for name in ('EMAIL_SIGNIN_ENABLED', 'EMAIL_SIGNUP_OPEN', 'EMAIL_SIGNIN_SATISFIES_MFA'):
             with self.subTest(name=name):
                 self.refusal(changes={**EMAIL_CODES_ON, name: 'yes'}, message=f'Production configuration has invalid {name}.')
+
+    def test_production_refuses_open_signup_even_when_email_signin_is_disabled(self):
+        for enabled in ('true', 'false'):
+            with self.subTest(enabled=enabled):
+                self.refusal(changes={**EMAIL_CODES_ON, 'EMAIL_SIGNIN_ENABLED': enabled,
+                                      'EMAIL_SIGNUP_OPEN': 'true'}, message=(
+                    'Production configuration requires administrator-only account provisioning; '
+                    'EMAIL_SIGNUP_OPEN must be unset or false.'))
+
+    def test_closed_signup_values_and_environment_cannot_disable_production_policy(self):
+        for value in (None, '', 'false'):
+            with self.subTest(value=value):
+                changes = {**EMAIL_CODES_ON, 'EMAIL_SIGNIN_ENABLED': 'true',
+                           'ADMIN_ONLY_ACCOUNT_PROVISIONING': 'false'}
+                if value is not None:
+                    changes['EMAIL_SIGNUP_OPEN'] = value
+                completed, data = self.run_child(EMAIL_CODE_SETTINGS, changes=changes)
+                self.assertEqual(completed.returncode, 0, data)
+                self.assertIs(data['result']['admin_only'], True)
+                self.assertEqual(data['result']['signin'], [True, False, False])
+
+    def test_local_compose_uses_closed_signup_with_production_settings(self):
+        source = (BACKEND.parent / 'docker-compose.local.yml').read_text()
+        self.assertIn('DJANGO_SETTINGS_MODULE: config.settings.prod', source)
+        match = re.search(r'^    EMAIL_SIGNUP_OPEN: "([^"]+)"', source, re.MULTILINE)
+        self.assertIsNotNone(match)
+        completed, data = self.run_child(EMAIL_CODE_SETTINGS, changes={
+            **EMAIL_CODES_ON, 'EMAIL_SIGNIN_ENABLED': 'true', 'EMAIL_SIGNUP_OPEN': match[1],
+            'JTH_GATEWAY': 'true'})
+        self.assertEqual(completed.returncode, 0, data)
+        self.assertEqual(data['result']['signin'], [True, False, False])
+        self.assertIs(data['result']['admin_only'], True)

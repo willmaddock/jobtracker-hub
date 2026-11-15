@@ -262,6 +262,38 @@ class ContextTests(TestCase):
         self.assertEqual(self.state()["a"], str(self.a.pk))
         self.assertNotEqual(self.state()["g"], before["g"])
 
+    @override_settings(ADMIN_ONLY_ACCOUNT_PROVISIONING=True, EMAIL_SIGNUP_OPEN=True,
+                       EMAIL_SIGNIN_ENABLED=True, MFA_EMAIL_FROM='no-reply@example.test')
+    def test_admin_only_unknown_email_cannot_provision_or_change_gateway_actor(self):
+        before = self.state()
+        counts = (get_user_model().objects.count(), Workspace.objects.count())
+        response = self.post('/api/auth/email/start', {'email': 'unknown@example.test'})
+        self.assertEqual((response.status_code, response.json()), (200, {'sent': True}))
+        rejected = self.post('/api/auth/email/verify', {'email': 'unknown@example.test', 'code': '123456'})
+        self.assertEqual((rejected.status_code, rejected.json()['code']), (401, 'email_code_invalid'))
+        self.assertEqual(self.state(), before)
+        self.assertEqual((get_user_model().objects.count(), Workspace.objects.count()), counts)
+        self.assertEqual(len(mail.outbox), 0)
+
+    @override_settings(ADMIN_ONLY_ACCOUNT_PROVISIONING=True, EMAIL_SIGNUP_OPEN=True,
+                       EMAIL_SIGNIN_ENABLED=True, MFA_EMAIL_FROM='no-reply@example.test')
+    def test_admin_only_existing_email_keeps_generation_rotation_and_stale_rejection(self):
+        self.a.email = 'a@example.test'
+        self.a.save(update_fields=['email'])
+        old_binding, before = self.binding, self.state()
+        self.assertEqual(self.post('/api/auth/email/start', {'email': self.a.email}).status_code, 200)
+        code = re.search(r'code is (\d{6})', mail.outbox[-1].body).group(1)
+        response = self.post('/api/auth/email/verify', {'email': self.a.email, 'code': code})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIs(response.json()['new_account'], False)
+        self.assertEqual((self.state()['p'], self.state()['a']), ('verified', str(self.a.pk)))
+        self.assertNotEqual(self.state()['g'], before['g'])
+        self.assertEqual(self.post('/api/auth/login', {'username': 'B', 'password': PW},
+                                   binding=old_binding).status_code, 409)
+        self.assertEqual(self.state()['a'], str(self.a.pk))
+        self.assertEqual(get_user_model().objects.count(), 2)
+        self.assertFalse(Workspace.objects.exists())
+
     @override_settings(MFA_REQUIRED=True)
     def test_enrollment_recovery_codes_and_session_key_rotation(self):
         state = self.login(); self.assertEqual(state["p"], "enrollment")

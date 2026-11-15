@@ -67,6 +67,16 @@ actions, and audit-log export.
 
 ## Stage 8: passwordless sign-in and sign-up by emailed code (proposed by the project owner, 2026-11-06)
 
+**Current provisioning boundary (SEC-PROV-01):** private hosting permits administrator-created
+accounts only. Production rejects `EMAIL_SIGNUP_OPEN=true` at startup, and the shared service
+independently prohibits public account/default-workspace creation. Existing eligible accounts
+can use primary email sign-in; their MFA, enrollment and session contracts are unchanged.
+The signup descriptions below are historical and apply only to explicitly isolated development/
+test compatibility. The production-settings local compose stack now closes signup. This does
+not change `EMAIL_SIGNIN_SATISFIES_MFA`, delete accounts, or perform data migration/cleanup.
+Normal generic request/cooldown contracts are retained; the existing SMTP-failure `502` versus
+unknown-address `200` distinction remains a separate, unresolved enumeration limitation.
+
 Surfaced for review, not a silent rewrite: this changes decision 1 above ("SMS and email codes are
 deliberately excluded") and decision 2 ("no opt-out in production"), which stage 7 already softened for the
 *second* step. Stage 8 lets an emailed code be the *first* step, replacing the password.
@@ -74,16 +84,18 @@ deliberately excluded") and decision 2 ("no opt-out in production"), which stage
 * **Where:** `accounts/email_signin.py`, `email_signin_views.py`; endpoints `GET /api/auth/options`,
   `POST /api/auth/email/start`, `POST /api/auth/email/verify`. New table `SignInCode`.
 * **Off by default.** `EMAIL_SIGNIN_ENABLED` (and a mail sender) turns it on; `EMAIL_SIGNUP_OPEN` lets an unknown
-  address create an account (with one empty workspace, "My job search"); production reads the same names from
-  the environment and refuses to start if sign-in is on without mail settings.
+  address create an account (with one empty workspace, "My job search") in isolated development/tests
+  only. Production refuses open signup and also refuses sign-in without the required mail settings.
 * **No downgrade.** An account with an authenticator app is still asked for it after the emailed code. Staff and
   superuser accounts without an authenticator cannot use it at all.
 * **MFA_REQUIRED decision (open):** with `MFA_REQUIRED=true` and `EMAIL_SIGNIN_SATISFIES_MFA=false` (the default),
   an account with no authenticator is signed in but must enrol one, so passwordless sign-in does nothing for
   ordinary users. Setting `EMAIL_SIGNIN_SATISFIES_MFA=true` accepts the emailed code as the only factor for
-  accounts that have no authenticator. The local compose file sets it to true; production does not unless the
-  operator does. Accepting this is a security trade-off: control of the mailbox is control of the account.
-* **No account enumeration:** the start endpoint answers and rate-limits identically whether or not the address
-  can sign in. Codes: 6 digits, keyed salted hash, 10 minutes, single use, 5 guesses, 60 s resend, 5 emails/hour
+  accounts that have no authenticator. The local compose file sets it to true for existing accounts;
+  production does not unless the operator does. Accepting this is a security trade-off:
+  control of the mailbox is control of the account.
+* **Normal-response account privacy:** successful start acknowledgments and resend limits match whether
+  or not the address can sign in; SMTP failures have the response distinction documented above.
+  Codes: 6 digits, keyed salted hash, 10 minutes, single use, 5 guesses, 60 s resend, 5 emails/hour
   per address, plus a per-IP throttle (`email_signin`).
 * **Not in stage 8:** Google and Apple sign-in, phone/SMS, importing existing local data, account deletion.

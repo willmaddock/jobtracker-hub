@@ -1,8 +1,13 @@
 # JobTracker Hub (Django)
 
-JobTracker Hub as a hosted, multi-user Django app: create an account, sign in, and protect it
-with MFA (authenticator app, recovery codes, optional passkeys). The UI is the same
-`_app/frontend` single page you already know; Django serves it and provides the API.
+Private-hosted JobTracker Hub uses administrator-created accounts, protected by MFA
+(authenticator app, recovery codes, optional passkeys). Django templates are the hosted-product
+direction; the existing React/FastAPI gateway remains the functional reference and fallback.
+
+Production prohibits public signup. `EMAIL_SIGNUP_OPEN=true` prevents startup, even when
+email sign-in is disabled; remove it or set it to `false` before rollout. Existing eligible
+accounts can still sign in by email code when configured. No users or workspaces are deleted,
+and no account cleanup or data migration runs automatically. See [deployment](docs/DEPLOYMENT.md).
 
 ```
 backend/      Django project (plus `gateway/`, the sign-in-then-original-app layer) (accounts + MFA, applications, documents, postings, email_sync)
@@ -19,6 +24,10 @@ protects the account with MFA, then runs a private copy of that app for each use
 [docs/GATEWAY.md](docs/GATEWAY.md).
 
 ## Quick start (no Docker, SQLite)
+
+These instructions retain historical signup for isolated local development only. Do not expose
+this development profile as a hosted service. Production fixes administrator provisioning in
+its settings code; development `.env` values and test fixtures are not production overrides.
 
 Get the code (skip if you already have it):
 
@@ -71,6 +80,9 @@ python manage.py runserver
 Settings in `.env` are read at startup, so stop (Ctrl+C) and restart after editing it.
 
 ## Try it locally
+
+The following account-creation flow is development-only, enabled by `backend/.env.example`.
+The production-settings Docker stack instead requires an administrator to create product accounts.
 
 1. Start the server (steps above) and open **http://localhost:8000**.
 2. Enter any email and click **Continue with email**. This creates the account; there is no

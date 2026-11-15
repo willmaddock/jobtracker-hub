@@ -4,12 +4,13 @@ This is the *primary* way in (it replaces the password), unlike ``email_codes`` 
 second step. Rules, all deliberate:
 
 * Off unless ``EMAIL_SIGNIN_ENABLED`` and a sender (``MFA_EMAIL_FROM``) are configured.
-* The answer to "send me a code" is identical whether or not an account exists, and the resend
-  cooldown behaves identically too, so the form cannot be used to discover who has an account.
+* Normal "send me a code" acknowledgments and resend cooldowns are identical whether or not an
+  account exists. The historical SMTP-failure response distinction remains unchanged.
 * An account that already has an authenticator app still has to pass it: a mailbox alone never
   downgrades an enrolled account (``email_signin_views`` starts the usual pending-MFA step).
 * Staff and superuser accounts without an authenticator cannot use it at all.
-* Brand-new accounts are created only when ``EMAIL_SIGNUP_OPEN`` is true.
+* Production prohibits public account creation. Historical signup requires both an explicit
+  development policy exception and ``EMAIL_SIGNUP_OPEN``; neither is supplied by the caller.
 * Codes are six digits, stored as a salted keyed hash, valid 10 minutes, single use, 5 guesses each,
   a 60-second resend cooldown and at most 5 emails an hour per address.
 """
@@ -72,7 +73,10 @@ def available() -> bool:
 
 
 def signup_open() -> bool:
-    return available() and bool(getattr(settings, "EMAIL_SIGNUP_OPEN", False))
+    # Only the literal False from a trusted development/test profile permits signup.
+    # Missing, malformed and truthy/falsy lookalikes must never disable this policy.
+    return (getattr(settings, "ADMIN_ONLY_ACCOUNT_PROVISIONING", True) is False
+            and available() and bool(getattr(settings, "EMAIL_SIGNUP_OPEN", False)))
 
 
 def normalize_address(raw: str) -> str:
@@ -186,6 +190,10 @@ def verify_code(address: str, code: str):
         return user, False
     try:
         with transaction.atomic():
+            # Independent final guard at the write boundary, including attempts
+            # issued before signup closure. Existing-account login never reaches it.
+            if state != "new" or not signup_open():
+                raise InvalidCode()
             user = User(username=address, email=address)
             user.set_unusable_password()
             user.save()

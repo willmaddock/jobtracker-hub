@@ -23,8 +23,8 @@ x-app: &app
     WEBAUTHN_ORIGIN: https://localhost:8443
     MFA_EMAIL_CODES_ENABLED: "true"
     MFA_EMAIL_FROM: no-reply@localhost.test
-    EMAIL_SIGNIN_ENABLED: "true"        # sign in / sign up with an emailed code
-    EMAIL_SIGNUP_OPEN: "true"           # an unknown address creates an account
+    EMAIL_SIGNIN_ENABLED: "true"        # existing eligible accounts only
+    EMAIL_SIGNUP_OPEN: "false"          # production settings require administrator provisioning
     EMAIL_SIGNIN_SATISFIES_MFA: "true"  # the emailed code is enough for accounts with no authenticator app
     EMAIL_SMTP_HOST: mailpit      # local mail catcher; read mail at http://localhost:8025
     EMAIL_SMTP_PORT: "1025"

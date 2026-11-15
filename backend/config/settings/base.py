@@ -290,6 +290,9 @@ MFA_EMAIL_FROM = ''
 # app, even when MFA_REQUIRED is on; an account that has one is always still asked for it.
 EMAIL_SIGNIN_ENABLED = False
 EMAIL_SIGNUP_OPEN = False
+# Trusted profile policy, not an environment switch. Only isolated development
+# explicitly permits the historical signup path; unknown/missing policy fails closed.
+ADMIN_ONLY_ACCOUNT_PROVISIONING = True
 EMAIL_SIGNIN_SATISFIES_MFA = False
 AUTH_THROTTLE_RATES = {}  # scope -> "N/period"; empty = unthrottled (see accounts/throttles.py)
 

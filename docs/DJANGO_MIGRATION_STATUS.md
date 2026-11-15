@@ -1,5 +1,75 @@
 # Django migration: current status
 
+## SEC-PROV-01 — administrator-only hosted provisioning — 2026-11-14
+
+Implemented, uncommitted and awaiting review on `feature/django-templates-uiux` from
+`7bfd91742bcd1562e3b3222524e7544d73706780`. UI-01/02/03, AUTH-01.1/01.2/01.3,
+SEC-AUTH-01/02 and AUTH-02.1/02.2 remain committed ancestors; historical uncommitted
+wording below records those checkpoints before their later authorized commits.
+Django templates remain the hosted-product architecture; React/FastAPI remains the
+functional reference and fallback. AUTH-02.3 and later work remain paused.
+
+The root cause was a supported production signup flag overriding the accepted administrator-
+created-account policy. Production now rejects explicit `EMAIL_SIGNUP_OPEN=true` with an
+`ImproperlyConfigured` explanation, even when primary email sign-in is disabled. Unset,
+empty and `false` remain valid; malformed values retain their existing rejection. The trusted
+`ADMIN_ONLY_ACCOUNT_PROVISIONING` policy defaults on in common settings, is fixed on in
+production and has no environment override. Only isolated development/test configurations
+explicitly opt out for historical signup compatibility; those fixtures do not establish
+hosted provisioning policy.
+
+The shared email service reports signup closed under administrator-only, missing or malformed
+policy, and independently checks policy at the account/workspace write boundary. Verification
+rechecks current eligibility: old codes cannot provision after closure, and deleted, inactive,
+ambiguous or changed-email accounts cannot become hosted signup fallbacks. Existing eligible
+account authentication retains its API shapes, MFA/enrollment decisions and session controls.
+Administrator provisioning and explicit authenticated workspace creation remain supported.
+
+Normal unknown-email acknowledgment, cooldown and Retry-After contracts are unchanged.
+Known limitation, deliberately preserved: SMTP delivery failure returns `502 email_code_send_failed`
+for a deliverable address while an unknown closed-signup address receives generic `200`.
+This checkpoint does not claim indistinguishable responses during delivery failures.
+
+Fresh verification uses disposable databases/media/accounts, in-memory email, guarded synthetic
+production-settings subprocesses and temporary Chromium profiles; no real tracker data,
+deployment secrets, SMTP service or production environment is accessed:
+
+- Focused production-settings suite: **28 passed**, including production signup rejection,
+  closed values, ignored policy environment override and local-compose configuration admission.
+- Focused primary-email/account/native-page/state/SEC-AUTH security regressions: **202 passed**.
+  New provisioning tests cover runtime flags, missing/invalid policy, direct calls, old codes,
+  account changes, generic responses, independent factors, admin access and owned workspaces.
+- Complete ordinary Django: **1,685 run, 1,672 passed, 13 PostgreSQL-only skips**.
+- Complete gateway Django: **121 run, 119 passed, two PostgreSQL-only skips**, including
+  context/phase/actor/lineage, method provenance and stale-session regressions.
+- Native authentication Chromium: **89 passed**; gateway Chromium security: **83 passed**.
+  Existing password/TOTP/Pipeline, recovery, emailed-MFA, stale contexts and DOCX browser
+  defenses remain covered. No native primary-email screen is introduced.
+- All frontend JavaScript regressions: **173 passed**, no skips.
+- Repository-wide Ruff and Git whitespace checks: **passed**. Final inventory is exactly
+  the 15 authorized modified existing files, with no untracked or staged files.
+
+The initial focused run exposed an incorrect new-test expectation of `403` for non-staff
+admin access. The test now asserts Django's existing `302` admin-login redirect and verifies
+that submission creates no account; subsequent focused and complete suites pass. Existing
+security assertions and production admin behavior were not weakened or changed. All results
+above were executed for this checkpoint; separate template-only Chromium and legacy pytest
+suites were not rerun. The two required native/gateway browser harnesses were rerun.
+
+Local compose now closes signup because it uses production settings. Deployment guidance
+requires removing/closing incompatible flags before restarting web, workers, scheduler and
+one-off tasks; otherwise startup intentionally fails. Existing users/workspaces are not
+deleted, migrated, synchronized or automatically cleaned up. No actual Docker deployment,
+PostgreSQL concurrency, real SMTP/shared-cache throttling, physical WebAuthn, Safari/Firefox
+or manual assistive-technology acceptance is established by these isolated checks.
+
+Only the 15 authorized existing settings/service, test, configuration and documentation files
+change. Authentication views/routes/response contracts, gateway production source/protocols,
+SEC-AUTH-01/02 enforcement, accepted Decisions, Pipeline/account presentation, DOCX code,
+models/migrations, dependencies and CI remain unchanged. Both protected branch refs are
+preserved. No staging, commit, push, merge, rebase, branch switch, AUTH-02.3+ implementation
+or separate gateway tracker-context safeguard is included.
+
 ## AUTH-02.2 — native recovery and emailed-MFA alternatives — 2026-11-14
 
 Implemented, uncommitted and awaiting review on `feature/django-templates-uiux` from

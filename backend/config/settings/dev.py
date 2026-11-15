@@ -39,6 +39,9 @@ def _flag(name, default=False):
 # in base.py is the console backend), so nothing is actually sent.
 EMAIL_SIGNIN_ENABLED = _flag("EMAIL_SIGNIN_ENABLED")
 EMAIL_SIGNUP_OPEN = _flag("EMAIL_SIGNUP_OPEN")
+# Historical signup compatibility for isolated local development/tests only.
+# prod.py imports base directly and never accepts an environment override for this policy.
+ADMIN_ONLY_ACCOUNT_PROVISIONING = False
 EMAIL_SIGNIN_SATISFIES_MFA = _flag("EMAIL_SIGNIN_SATISFIES_MFA")
 MFA_EMAIL_FROM = os.environ.get("MFA_EMAIL_FROM", "")
 MFA_EMAIL_CODES_ENABLED = _flag("MFA_EMAIL_CODES_ENABLED")
