@@ -93,12 +93,14 @@ test('unexpected resolved status cannot be mistaken for API success',async()=>{
 function domFixture(action='password'){
   const handlers={},events={},ids={};
   const el=(id,extra={})=>ids[id]={textContent:'',hidden:true,disabled:true,value:'',type:'text',name:id,
+    querySelectorAll(){return [];},
     attrs:{},dataset:{},setAttribute(k,v){this.attrs[k]=v;},addEventListener(k,v){(handlers[id]??={})[k]=v;},...extra};
   el('auth-form',{dataset:{authAction:action},querySelectorAll(){return action==='password'?[ids.username,ids.password]:[ids.code];}});
   for(const id of ['auth-fields','auth-status','auth-error','auth-error-meta','auth-recheck','auth-cancel','password-toggle','username','password'])el(id);
   ids.password.type='password';
   if(action!=='password')el('code');
-  if(action==='email'){el('email-send-form');el('email-send');}
+  if(['email','primary-email'].includes(action)){el('email-send-form');el('email-send');}
+  if(action==='primary-email'){el('email');ids['email-send-form'].querySelectorAll=()=>[ids.email];}
   const pending=deferred(),calls=[],paths=[];
   const env={document:{hidden:false,getElementById:id=>ids[id],addEventListener:(k,v)=>{events[k]=v;}},
     location:{replace:p=>paths.push(p)},addEventListener:(k,v)=>{events[k]=v;},
@@ -198,4 +200,93 @@ test('recovery and emailed forms clear secrets on BFCache/page departure without
     const f=domFixture(action);mount(f.env);f.ids.code.value='CODE-CANARY';f.events.pageshow({persisted:true});
     assert.equal(f.ids.code.value,'');assert.equal(f.calls.length,0);assert.deepEqual(f.paths,['/auth/continue/']);
   }
+});
+
+async function primaryFixture(handler=async()=>({status:200,data:{}})) {
+  const f=fixture('primary-email',(path,options)=>path==='/api/auth/options'
+    ? Promise.resolve({status:200,data:{email_signin:true,signup_open:true}}) : handler(path,options));
+  await f.controller.initialize();return f;
+}
+const emailEntry={email:'synthetic@example.test',code:'PRIMARY-CODE-CANARY'};
+test('primary email checks options once, with no automatic issuance or signup state',async()=>{
+  const f=fixture('primary-email',async()=>({status:200,data:{email_signin:true,signup_open:true}}));
+  assert.equal(f.states.at(-1).phase,'loading');assert.equal(f.calls.length,0);
+  await f.controller.submit(emailEntry);await f.controller.sendEmail(emailEntry);assert.equal(f.calls.length,0);
+  await f.controller.initialize();await f.controller.initialize();
+  assert.deepEqual(f.calls,[{path:'/api/auth/options',options:{method:'GET'}}]);
+  assert.equal(f.states.at(-1).phase,'ready');assert.deepEqual(f.paths,[]);
+  assert.equal(JSON.stringify(f.states).includes('signup'),false);
+});
+test('disabled or malformed options fail closed without a primary email submission',async()=>{
+  for(const data of [{email_signin:false},{email_signin:'true'},{}]){
+    const f=fixture('primary-email',async()=>({status:200,data}));await f.controller.initialize();
+    await f.controller.sendEmail(emailEntry);await f.controller.submit(emailEntry);
+    assert.equal(f.calls.length,1);assert.equal(f.states.at(-1).phase,'blocked');assert.deepEqual(f.paths,[]);
+  }
+});
+test('primary request sends only email and always gives generic acknowledgment',async()=>{
+  for(const data of [{sent:true},{sent:false,new_account:true,workspaces:['PRIVATE-CANARY']}]){
+    const f=await primaryFixture(async()=>({status:200,data}));
+    await f.controller.sendEmail({...emailEntry,primary_method:'password',signup_open:true});
+    assert.deepEqual(f.calls[1],{path:'/api/auth/email/start',options:{method:'POST',body:{email:emailEntry.email}}});
+    assert.match(f.states.at(-1).message,/If this address is eligible/);assert.deepEqual(f.paths,[]);
+    assert.equal(JSON.stringify(f.states).includes('PRIVATE-CANARY'),false);
+    assert.equal(JSON.stringify(f.states).includes(emailEntry.email),false);
+  }
+});
+test('primary code verification needs no send and rechecks all successful response phases',async()=>{
+  for(const data of [{mfa_required:true},{mfa_enrollment_required:true},{verified:true,workspaces:['PRIVATE-CANARY']}]){
+    const f=await primaryFixture(async()=>({status:200,data}));await f.controller.submit({...emailEntry,signup_open:true});
+    assert.deepEqual(f.calls[1],{path:'/api/auth/email/verify',options:{method:'POST',body:emailEntry}});
+    assert.deepEqual(f.paths,['/auth/continue/']);assert.equal(JSON.stringify(f.states).includes('PRIMARY-CODE-CANARY'),false);
+    assert.equal(JSON.stringify(f.states).includes('PRIVATE-CANARY'),false);
+  }
+});
+test('primary request and verification serialize explicit operations without duplicate sends',async()=>{
+  const late=deferred(),f=await primaryFixture(()=>late.promise);const sending=f.controller.sendEmail(emailEntry);
+  await f.controller.sendEmail(emailEntry);await f.controller.submit(emailEntry);assert.equal(f.calls.length,2);
+  late.resolve({status:200});await sending;await f.controller.submit(emailEntry);
+  assert.equal(f.calls.length,3);assert.deepEqual(f.paths,['/auth/continue/']);
+});
+test('primary resend throttling retains server guidance and permits an existing code',async()=>{
+  const f=await primaryFixture(async path=>{if(path.endsWith('/start'))throw {status:429,code:'email_code_wait',kind:'throttled',retryAfter:'60'};return {status:200};});
+  await f.controller.sendEmail(emailEntry);assert.equal(f.states.at(-1).retryAfter,'60');
+  assert.equal(f.calls.length,2);await f.controller.submit(emailEntry);assert.deepEqual(f.paths,['/auth/continue/']);
+});
+test('invalid and expired primary codes permit deliberate retry without automatic sending',async()=>{
+  const f=await primaryFixture(async()=>{throw {status:401,code:'email_code_invalid',kind:'http',message:emailEntry.code};});
+  await f.controller.submit(emailEntry);assert.equal(f.calls.length,2);assert.equal(f.states.at(-1).phase,'error');
+  assert.equal(f.states.at(-1).retryAfter,null);assert.equal(JSON.stringify(f.states).includes(emailEntry.code),false);
+  await f.controller.submit(emailEntry);assert.equal(f.calls.length,3);assert.deepEqual(f.paths,[]);
+});
+test('primary CSRF, disabled feature and delivery failures block without replay',async()=>{
+  for(const error of [{status:403,code:'csrf_failed',kind:'csrf'},
+    {status:404,code:'email_signin_unavailable',kind:'http'},{status:502,code:'email_code_send_failed',kind:'server'}]){
+    const f=await primaryFixture(async()=>{throw error;});await f.controller.sendEmail(emailEntry);
+    await f.controller.sendEmail(emailEntry);await f.controller.submit(emailEntry);
+    assert.equal(f.calls.length,2);assert.equal(f.states.at(-1).phase,'blocked');assert.deepEqual(f.paths,[]);
+  }
+});
+test('primary cancellation and departure ignore delayed success after account switching',async()=>{
+  for(const operation of ['stop','abandon']){
+    const late=deferred(),f=await primaryFixture(()=>late.promise);const pending=f.controller.submit(emailEntry);
+    await f.controller[operation]();late.resolve({status:200,data:{verified:true}});await pending;
+    assert.deepEqual(f.paths,[]);assert.equal(f.calls.length,2);
+  }
+});
+test('primary validation accepts no destination or code omissions and sends no request',async()=>{
+  const f=await primaryFixture();for(const values of [{},{email:' '},{code:'123456'}])await f.controller.submit(values);
+  await f.controller.sendEmail({email:' '});assert.equal(f.calls.length,1);assert.ok(f.clears>0);
+});
+test('primary DOM preserves current-page address across requests but wipes it on lifecycle departure',async()=>{
+  const f=domFixture('primary-email');mount(f.env);assert.equal(f.calls[0][0],'/api/auth/options');
+  assert.equal(f.ids.email.disabled,true);f.pending.resolve({status:200,data:{email_signin:true}});
+  await new Promise(r=>setImmediate(r));assert.equal(f.ids.email.disabled,false);
+  f.ids.email.value=emailEntry.email;f.ids.code.value=emailEntry.code;
+  f.handlers['email-send-form'].submit({preventDefault(){}});await new Promise(r=>setImmediate(r));
+  assert.equal(f.ids.email.value,emailEntry.email);assert.equal(f.ids.code.value,'');
+  assert.equal(f.calls[1][0],'/api/auth/email/start');
+  f.env.document.hidden=true;f.events.visibilitychange();assert.equal(f.ids.email.value,'');
+  f.ids.email.value=emailEntry.email;f.ids.code.value=emailEntry.code;f.events.pageshow({persisted:true});
+  assert.equal(f.ids.email.value,'');assert.equal(f.ids.code.value,'');assert.deepEqual(f.paths,['/auth/continue/']);
 });

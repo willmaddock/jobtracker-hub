@@ -1,5 +1,81 @@
 # Django migration: current status
 
+## AUTH-02.3 — conditional native primary email sign-in — 2026-11-14
+
+Implemented, uncommitted and awaiting review on `feature/django-templates-uiux` from
+`d0dfb7240ee129082b9cdff2c5b5eb1ae4984533`. All earlier UI, AUTH, SEC-AUTH and
+SEC-PROV-01 checkpoints remain committed ancestors. Django templates remain the hosted-product
+architecture; React/FastAPI remains the functional reference and fallback. Historical sections
+record pre-commit implementation states, not authorization to resume later work.
+
+New `auth:email-sign-in` (`/auth/email/`) is GET/HEAD-only, returns 405 for unsafe methods,
+and returns 404 with navigation omitted when existing primary-email configuration is unavailable.
+Gateway mode is refused before private identity/projection resolution. Existing pending MFA,
+enrollment-required and verified states retain their server-selected continuation destinations.
+The page reuses the unchanged auth base, feedback, CSS, theme controls and API transport.
+
+The primary controller reads `GET /api/auth/options`, checks its existing email-sign-in boolean
+conservatively and ignores signup offers. Explicit actions send only `{email}` to the established
+start API and `{email, code}` to its verification API through `JTHAuthClient`. Successful
+verification always goes through `/auth/continue/`; response JSON never grants access or proves
+MFA completion. Request acknowledgment is generic for known/unknown addresses. No GET, refresh,
+focus, theme change, Back or BFCache restoration issues a code or replays a submission.
+Both numbered steps stay available so a code received before refresh can be entered deliberately.
+
+Email/code entry stays in current-page memory, with lifecycle clearing and no URL/storage/log
+persistence. Shared duplicate guards serialize send/verify; errors preserve normalized status,
+server Retry-After and deliberate retry without fake timers. Cancellation and uncertain outcomes
+require server-state recheck and never claim server rollback. Restricted response metadata is
+not rendered or retained. Primary email and emailed MFA remain distinct authoritative APIs.
+
+SEC-PROV-01 remains unchanged: administrator-only hosted provisioning is enforced independently
+by the backend, including when runtime signup flags are forced. Existing eligible users still
+authenticate. A separately labeled isolated-development fixture verifies historical signup can
+still occur there; the native page makes no account-creation promise in either configuration.
+Production startup rejection, MFA method provenance and restricted workspace serialization
+remain covered. SMTP-failure normalization is deliberately unchanged: a deliverable address can
+receive `502` while an unknown closed-signup address gets generic `200`; complete enumeration
+resistance during delivery failures is not claimed.
+
+Fresh verification uses isolated SQLite databases/media, disposable accounts, in-memory email
+and temporary Chromium profiles. No real tracker data, deployment secrets or external SMTP:
+
+- Focused native authentication pages: **36 passed**, including **11 new primary-email tests**.
+  Broader native/state/account/SEC-AUTH/SEC-PROV security regressions: **213 passed**, no skips.
+- Complete ordinary Django: **1,696 run, 1,683 passed, 13 PostgreSQL-only skips**, including
+  accounts, production configuration/provisioning, Pipeline and account-page regressions.
+- Complete gateway Django: **121 run, 119 passed, two PostgreSQL-only skips**.
+- Native authentication Chromium: **168 passed**, clean exit. Real email request/verification,
+  invalid/expired/replayed codes, resend limits, hosted provisioning prevention, refresh/Back,
+  simulated BFCache, delayed-success cancellation, required/optional MFA, enrollment restrictions,
+  independent recovery and authorized Pipeline progression are covered alongside earlier flows.
+- Existing Django-template Chromium: **145 passed**; gateway Chromium security: **83 passed**.
+- All frontend JavaScript regressions: **184 passed**, including **11 new controller tests**.
+- Full-resolution synthetic desktop Light/Dark, mobile 390px Light/Dark, 320px, acknowledgment,
+  verification, invalid/expired, resend and disabled-feature screenshots were captured and
+  visually inspected. Screenshot guards reject usable passwords/codes and non-synthetic emails.
+  No horizontal overflow at 390px/320px; sampled primary-screen text contrast is at least **5.51:1**
+  in both themes. Keyboard order, visible focus, labels, live feedback and no-JavaScript
+  disabled controls are checked. Full-page capture includes content beyond the viewport.
+- Repository-wide Ruff and combined tracked/untracked whitespace/inventory checks: **passed**.
+
+Initial test-harness issues were corrected within the authorized testing files: an expired-state
+test now establishes a current cookie, ordinary pending state is reset only by a disposable
+fixture control, recovery uses its supported form, and Chrome stops before profile cleanup.
+Final suites pass without altering authentication authority or weakening security assertions.
+
+Limits: Safari, Firefox, actual 200% zoom and manual assistive-technology checks were not run.
+BFCache restoration is simulated; actual browser Back is covered. PostgreSQL concurrency,
+real SMTP/shared-cache throttling, physical WebAuthn and production deployment remain unverified.
+Legacy pytest was not rerun. All counts above are newly executed; none are historical substitutes.
+
+Exactly 11 authorized files change: one new template and ten existing presentation, test and
+status files. Root routing, LOGIN_URL, authentication API implementations, SEC-PROV-01,
+SEC-AUTH-01/02, gateway production/protocols, models/migrations, dependencies, CI, DOCX defenses
+and Pipeline/account business behavior remain unchanged. Both protected branch refs are
+preserved. No staging, commit, push, merge, rebase, branch switch, AUTH-02.4+ implementation,
+SMTP response normalization or separate gateway tracker-context safeguard is included.
+
 ## SEC-PROV-01 — administrator-only hosted provisioning — 2026-11-14
 
 Implemented, uncommitted and awaiting review on `feature/django-templates-uiux` from

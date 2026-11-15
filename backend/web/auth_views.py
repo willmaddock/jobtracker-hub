@@ -7,6 +7,7 @@ from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_safe
+from accounts import email_signin
 
 from .auth_state import project_auth_state
 
@@ -58,7 +59,18 @@ def sign_in(request):
     state = presentation(request)
     if state.state not in ('anonymous', 'invalid'):
         return redirect(destination(state))
-    return render(request, 'web/auth/sign_in.html', {'restart': state.state == 'invalid'})
+    return render(request, 'web/auth/sign_in.html', {'restart': state.state == 'invalid',
+                                                   'can_primary_email': email_signin.available()})
+
+
+@ordinary_page
+def email_sign_in(request):
+    if not email_signin.available():
+        return HttpResponseNotFound()
+    state = presentation(request)
+    if state.state not in ('anonymous', 'invalid'):
+        return redirect(destination(state))
+    return render(request, 'web/auth/email_signin.html', {'restart': state.state == 'invalid'})
 
 
 @ordinary_page
@@ -106,4 +118,6 @@ def enrollment_required(request):
 def help_page(request):
     state = presentation(request)
     return render(request, 'web/auth/help.html', {**methods(state), 'unavailable': state.state in ('pending_mfa', 'verification_required')
-                                                and 'totp' not in state.factors})
+                                                and 'totp' not in state.factors,
+                                                'can_primary_email': state.state in ('anonymous', 'invalid')
+                                                and email_signin.available()})

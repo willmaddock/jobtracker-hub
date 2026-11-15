@@ -5,6 +5,7 @@ outside the repository. Existing production APIs, transport and views are exerci
 """
 import argparse
 import base64
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -26,6 +27,22 @@ def main():
     artifacts = Path(tempfile.mkdtemp(prefix='jth-auth021-browser-'))
     print('ARTIFACTS ' + str(artifacts), flush=True)
     processes, handles, browsers, results = [], [], [], []
+
+    def cleanup_resources():
+        for browser in browsers:
+            browser.sock.close()
+        for process in reversed(processes):
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        for handle in handles:
+            handle.close()
+        browsers.clear()
+        processes.clear()
+        handles.clear()
 
     def check(name, expression, browser):
         passed = bool(browser.evaluate(expression))
@@ -59,7 +76,10 @@ def main():
 
     def screenshot(browser, name):
         check(name + ' contains no password or usable code', "[...document.querySelectorAll('#password,#code')].every(e=>e.value==='')", browser)
-        data = browser.command('Page.captureScreenshot', {'format': 'png', 'captureBeyondViewport': True})['data']
+        check(name + ' contains only empty or synthetic email input', "!document.getElementById('email') || document.getElementById('email').value==='' || document.getElementById('email').value.endsWith('@example.test')", browser)
+        size = browser.command('Page.getLayoutMetrics')['cssContentSize']
+        data = browser.command('Page.captureScreenshot', {'format': 'png', 'captureBeyondViewport': True,
+                                'clip': {'x': 0, 'y': 0, 'width': size['width'], 'height': size['height'], 'scale': 1}})['data']
         (artifacts / (name + '.png')).write_bytes(base64.b64decode(data))
 
     def fill(browser, values):
@@ -86,7 +106,10 @@ def main():
         return samples
 
     try:
-        with tempfile.TemporaryDirectory(prefix='jth-auth021-profile-') as temporary:
+        with ExitStack() as resources:
+            temporary = resources.enter_context(tempfile.TemporaryDirectory(prefix='jth-auth021-profile-'))
+            # Stop profile writers before TemporaryDirectory cleanup, including on failures.
+            resources.callback(cleanup_resources)
             origin, info = fixture()
             profile = Path(temporary)
             chrome_log = open(artifacts / 'chrome.log', 'wb')
@@ -362,26 +385,146 @@ def main():
             viewport(alt, 1440)
             screenshot(alt, 'email-mfa-unavailable')
             contrast_data['email-unavailable'] = contrast(alt)
+
+            # Native primary email uses a hosted-policy fixture: existing accounts only.
+            control({'reset_auth': True, 'age_primary': True})
+            initial_primary = alt.evaluate("fetch('/__fixture/stats/').then(r=>r.json())")
+            go('/auth/email/')
+            check('Primary email page reads options without sending or acquiring CSRF',
+                  "performance.getEntriesByType('resource').filter(x=>new URL(x.name).pathname.startsWith('/api/')).every(x=>new URL(x.name).pathname==='/api/auth/options')", alt)
+            check('Primary page has no signup promises and both code steps have labels',
+                  "!document.body.innerText.match(/sign up|create an account/i) && document.querySelector('label[for=email]') && !!document.querySelector('label[for=code]') && document.getElementById('email').autocomplete==='email' && document.getElementById('code').autocomplete==='one-time-code'", alt)
+            alternative_screens('primary-email')
+            theme(alt, 'system')
+            alt.command('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-color-scheme', 'value': 'dark'}]})
+            alt.wait("document.documentElement.dataset.theme==='dark'")
+            check('Primary appearance reuses browser-local System preference', "localStorage.getItem('jth-theme')==='system'", alt)
+            theme(alt, 'light')
+            alt.evaluate("document.getElementById('email').focus()")
+            alt.key('Tab')
+            check('Primary keyboard reaches explicit request with visible focus', "document.activeElement.id==='email-send' && getComputedStyle(document.activeElement).outlineStyle!=='none'", alt)
+            alt.key('Tab')
+            check('Primary keyboard reaches paste-friendly code input', "document.activeElement.id==='code'", alt)
+            fill(alt, {'email': info['primary_email']})
+            alt.click('#email-send')
+            alt.wait("document.getElementById('auth-status').textContent.includes('If this address is eligible')")
+            check('Native request delivers once to the supplied existing account', "fetch('/__fixture/stats/').then(r=>r.json()).then(x=>x.mail_count===" + str(initial_primary['mail_count'] + 1) + "&&x.latest_to[0]===" + json.dumps(info['primary_email']) + ')', alt)
+            screenshot(alt, 'primary-email-acknowledgment')
+            viewport(alt, 1440)
+            screenshot(alt, 'primary-email-verify-step')
+            primary_code = synthetic_code('email')
+            fill(alt, {'code': '000000' if primary_code != '000000' else '111111'})
+            submit(alt)
+            alt.wait("document.getElementById('auth-error').dataset.code==='email_code_invalid' && !document.getElementById('auth-fields').disabled")
+            check('Invalid primary code charges one server guess without a new email', "fetch('/__fixture/stats/').then(r=>r.json()).then(x=>x.primary_attempts===1&&x.mail_count===" + str(initial_primary['mail_count'] + 1) + ')', alt)
+            screenshot(alt, 'primary-email-invalid')
+            contrast_data['primary-error-light'] = contrast(alt)
+            theme(alt, 'dark')
+            contrast_data['primary-error-dark'] = contrast(alt)
+            theme(alt, 'light')
+            control({'expire_primary': True})
+            fill(alt, {'code': primary_code})
+            submit(alt)
+            alt.wait("document.getElementById('code').value==='' && !document.getElementById('auth-fields').disabled && document.getElementById('auth-error').dataset.code==='email_code_invalid'")
+            check('Expired primary code is rejected without an extra guess', "fetch('/__fixture/stats/').then(r=>r.json()).then(x=>x.primary_attempts===1)", alt)
+            screenshot(alt, 'primary-email-expired')
+            alt.click('#email-send')
+            alt.wait("document.getElementById('auth-error').dataset.code==='email_code_wait'")
+            check('Primary resend keeps Retry-After and existing-code entry available', "!!document.getElementById('auth-error-meta').dataset.retryAfter && !document.getElementById('auth-fields').disabled && document.getElementById('code').getAttribute('aria-invalid')==='false'", alt)
+            screenshot(alt, 'primary-email-resend-limit')
+            control({'age_primary': True})
+            alt.click('#email-send')
+            alt.wait("document.getElementById('auth-status').textContent.includes('If this address is eligible')")
+            primary_code = synthetic_code('email')
+            count_before_refresh = alt.evaluate("fetch('/__fixture/stats/').then(r=>r.json()).then(x=>x.mail_count)")
+            alt.command('Page.reload')
+            alt.wait("!!document.getElementById('email') && !document.getElementById('auth-fields').disabled")
+            check('Refresh clears email/code and never requests another code', "document.getElementById('email').value==='' && document.getElementById('code').value==='' && fetch('/__fixture/stats/').then(r=>r.json()).then(x=>x.mail_count===" + str(count_before_refresh) + ')', alt)
+            fill(alt, {'email': info['primary_email'], 'code': primary_code})
+            submit(alt)
+            alt.wait("location.pathname==='/auth/verify/' && !!document.getElementById('code') && document.getElementById('auth-fields').disabled===false")
+            check('Primary completion retains independent MFA and omits emailed second factor', "![...document.links].some(a=>a.pathname==='/auth/verify/email/') && fetch('/api/workspaces/').then(r=>r.status===401)", alt)
+            go('/auth/recovery/')  # Recovery text belongs to its supported form, not the TOTP form.
+            fill(alt, {'code': synthetic_code('recovery-next')})
+            submit(alt)
+            alt.wait("location.pathname.startsWith('/app/w/')")
+            check('Primary email plus independent recovery reaches authorized Pipeline', "document.body.innerText.includes('SYNTHETIC AUTH PIPELINE')", alt)
+            alt.navigate(origin + '/auth/help/')
+            alt.evaluate("window.JTHAuthClient.createClient().request('/api/auth/logout',{method:'POST'})")
+            go('/auth/email/')
+            fill(alt, {'email': info['primary_email'], 'code': primary_code})
+            submit(alt)
+            alt.wait("document.getElementById('auth-error').dataset.code==='email_code_invalid'")
+            check('Consumed primary code cannot replay authentication', "location.pathname==='/auth/email/' && document.getElementById('code').value==='';", alt)
+            fill(alt, {'email': 'unknown@example.test'})
+            counts_before_unknown = alt.evaluate("fetch('/__fixture/stats/').then(r=>r.json())")
+            alt.click('#email-send')
+            alt.wait("document.getElementById('auth-status').textContent.includes('If this address is eligible')")
+            check('Unknown address gets generic acknowledgment without account, workspace or email creation',
+                  "fetch('/__fixture/stats/').then(r=>r.json()).then(x=>x.user_count===" + str(counts_before_unknown['user_count']) + '&&x.workspace_count===' + str(counts_before_unknown['workspace_count']) + '&&x.mail_count===' + str(counts_before_unknown['mail_count']) + ')', alt)
+            check('Primary secrets never enter storage or URLs', "![location.href,...Object.values(localStorage),...Object.values(sessionStorage)].some(x=>/synthetic@example|unknown@example|" + primary_code + "/.test(x))", alt)
+            alt.evaluate("document.getElementById('email').value='synthetic@example.test';document.getElementById('code').value='discard';window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))")
+            alt.wait("location.pathname==='/auth/sign-in/' && !!document.getElementById('password')")
+            check('Primary BFCache restoration discards page state and performs only a server recheck', "performance.getEntriesByType('resource').every(x=>!new URL(x.name).pathname.startsWith('/api/'))", alt)
+            go('/auth/email/')
+            fill(alt, {'email': info['primary_email']})
+            alt.navigate(origin + '/auth/help/')
+            alt.evaluate('history.back()')
+            alt.wait("(location.pathname==='/auth/email/' && !!document.getElementById('email') && document.getElementById('email').value==='') || location.pathname==='/auth/sign-in/'")
+            check('Actual Back navigation never automatically reissues email', "fetch('/__fixture/stats/').then(r=>r.json()).then(x=>x.mail_count===" + str(counts_before_unknown['mail_count']) + ')', alt)
+            nojs_primary = tab(origin + '/auth/email/', no_js=True)
+            check('Primary no-JavaScript guidance leaves both forms disabled', "document.getElementById('email').disabled && document.getElementById('email-send').disabled && document.getElementById('auth-fields').disabled && document.querySelector('noscript').textContent.includes('require JavaScript')", nojs_primary)
+            control({'primary_enabled': False})
+            alt.navigate(origin + '/auth/sign-in/')
+            check('Disabled feature refuses its route and omits native navigation', "![...document.links].some(a=>a.pathname==='/auth/email/') && fetch('/auth/email/').then(r=>r.status===404)", alt)
+            viewport(alt, 1440)
+            screenshot(alt, 'primary-email-disabled')
+            control({'primary_enabled': True, 'age_primary': True})
+            primary_delayed = tab(origin + '/auth/email/', source="""(()=>{
+                const real=window.fetch.bind(window);window.__primaryPosts=0;
+                window.fetch=async(input,options)=>{
+                    const response=await real(input,options);
+                    if(new URL(input,location.href).pathname==='/api/auth/email/verify'&&options?.method==='POST'){
+                        window.__primaryPosts++;return new Promise(resolve=>{window.__releasePrimary=()=>resolve(response)});
+                    }return response;
+                };
+            })()""")
+            primary_delayed.wait("!document.getElementById('auth-fields').disabled")
+            fill(primary_delayed, {'email': info['setup_email']})
+            primary_delayed.click('#email-send')
+            primary_delayed.wait("document.getElementById('auth-status').textContent.includes('If this address is eligible')")
+            fill(primary_delayed, {'code': synthetic_code('email')})
+            submit(primary_delayed)
+            primary_delayed.wait("typeof window.__releasePrimary==='function'")
+            primary_delayed.click('#auth-cancel')
+            primary_delayed.evaluate('window.__releasePrimary()')
+            check('Delayed primary success cannot bypass cancellation or manufacture access', "document.getElementById('auth-fields').disabled && document.getElementById('auth-error').textContent.includes('may already have reached') && window.__primaryPosts===1 && location.pathname==='/auth/email/'", primary_delayed)
+            primary_delayed.click('#auth-recheck a')
+            primary_delayed.wait("location.pathname==='/auth/enrollment-required/'")
+            check('Primary server recheck keeps enrollment-required users restricted', "fetch('/api/auth/me').then(r=>r.json()).then(x=>!Object.hasOwn(x,'workspaces'))", primary_delayed)
+            # Optional MFA remains the existing server policy, not a local success flag.
+            primary_delayed.evaluate("window.JTHAuthClient.createClient().request('/api/auth/logout',{method:'POST'})")
+            control({'age_primary': True, 'mfa_required': False})
+            go('/auth/email/')
+            fill(alt, {'email': info['setup_email']})
+            alt.click('#email-send')
+            alt.wait("document.getElementById('auth-status').textContent.includes('If this address is eligible')")
+            fill(alt, {'code': synthetic_code('email')})
+            submit(alt)
+            alt.wait("location.pathname.startsWith('/app/w/')")
+            check('Optional-MFA primary completion still uses server-authorized application routing', "fetch('/api/auth/me').then(r=>r.json()).then(x=>x.username===" + json.dumps(info['setup_user']) + '&&Array.isArray(x.workspaces))', alt)
+            control({'mfa_required': True})
+
             gateway_origin, _ = fixture(gateway=True)
             # Empty 404 main-frame replies may be replaced by Chrome's error page.
             # Observe the real refusal over same-origin fetch from a public fixture.
-            check('Gateway native authentication pages refuse access without context bootstrap', 'Promise.all(' + json.dumps(['/auth/sign-in/', '/auth/continue/', '/auth/verify/', '/auth/help/', '/auth/enrollment-required/', '/auth/recovery/', '/auth/verify/email/']) + '.map(p=>fetch(' + json.dumps(gateway_origin) + "+p).then(r=>r.status))).then(x=>x.every(s=>s===404))", tab(gateway_origin + '/__fixture/info/'))
+            check('Gateway native authentication pages refuse access without context bootstrap', 'Promise.all(' + json.dumps(['/auth/sign-in/', '/auth/continue/', '/auth/verify/', '/auth/help/', '/auth/enrollment-required/', '/auth/recovery/', '/auth/verify/email/', '/auth/email/']) + '.map(p=>fetch(' + json.dumps(gateway_origin) + "+p).then(r=>r.status))).then(x=>x.every(s=>s===404))", tab(gateway_origin + '/__fixture/info/'))
             check('No uncaught JavaScript errors in native auth tabs', json.dumps(not any(b.exceptions for b in browsers)), browser)
             (artifacts / 'contrast.json').write_text(json.dumps(contrast_data, indent=2))
             (artifacts / 'results.json').write_text(json.dumps(results, indent=2))
             print(f'TOTAL {len(results)} PASS {sum(r["passed"] for r in results)}', flush=True)
     finally:
-        for browser in browsers:
-            browser.sock.close()
-        for process in reversed(processes):
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-        for handle in handles:
-            handle.close()
+        cleanup_resources()
 
 
 if __name__ == '__main__':

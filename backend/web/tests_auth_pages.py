@@ -23,6 +23,7 @@ from . import auth_views
 
 ROUTES = {name: '/auth/' + name + '/' for name in ('sign-in', 'continue', 'verify', 'help', 'enrollment-required', 'recovery')}
 ROUTES['email-mfa'] = '/auth/verify/email/'
+ROUTES['email-sign-in'] = '/auth/email/'
 
 
 @override_settings(JTH_GATEWAY=False, MFA_REQUIRED=True, AUTH_THROTTLE_RATES={},
@@ -215,7 +216,8 @@ class AuthPageTests(TestCase):
         request.user = SimpleLazyObject(forbidden)
         with mock.patch.object(auth_views, 'project_auth_state', side_effect=AssertionError('Gateway projection')):
             for view in (auth_views.sign_in, auth_views.continue_auth, auth_views.verify, auth_views.help_page,
-                         auth_views.enrollment_required, auth_views.recovery, auth_views.email_mfa):
+                         auth_views.enrollment_required, auth_views.recovery, auth_views.email_mfa,
+                         auth_views.email_sign_in):
                 self.assertEqual(view(request).status_code, 404)
         client = Client()
         for name in ROUTES:
@@ -455,3 +457,197 @@ class AlternativePageTests(TestCase):
             self.assertEqual((response.status_code, response.json()['code']), (403, 'csrf_failed'))
         self.assertFalse(EmailCode.objects.exists())
         self.assertEqual(mfa.remaining_recovery_codes(self.user), 10)
+
+
+@override_settings(JTH_GATEWAY=False, MFA_REQUIRED=True, EMAIL_SIGNIN_ENABLED=True,
+                   EMAIL_SIGNUP_OPEN=True, ADMIN_ONLY_ACCOUNT_PROVISIONING=True,
+                   EMAIL_SIGNIN_SATISFIES_MFA=False, MFA_EMAIL_CODES_ENABLED=True,
+                   MFA_EMAIL_FROM='no-reply@example.test', AUTH_THROTTLE_RATES={},
+                   MAILERS={'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}})
+class PrimaryEmailPageTests(TestCase):
+    post = AuthPageTests.post
+    login = AuthPageTests.login
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.client = APIClient(enforce_csrf_checks=True)
+        self.user, self.secret, self.codes = make_enrolled('native-primary')
+        self.user.email = 'synthetic@example.test'
+        self.user.save(update_fields=['email'])
+        MfaDevice.objects.filter(user=self.user).update(email_codes_address='synthetic@example.test')
+        self.plain = User.objects.create_user('native-primary-setup', email='setup@example.test', password='fixture-password')
+        self.workspace = Workspace.objects.create(owner=self.user, name='PRIVATE PRIMARY WORKSPACE')
+        self.url = reverse('auth:email-sign-in')
+
+    def start(self, address=None):
+        response = self.post('/api/auth/email/start', {'email': address or self.user.email})
+        self.assertEqual((response.status_code, response.json()), (200, {'sent': True}))
+        return re.search(r'code is (\d{6})', mail.outbox[-1].body).group(1)
+
+    def verify(self, code, address=None):
+        return self.post('/api/auth/email/verify', {'email': address or self.user.email, 'code': code})
+
+    def test_feature_enabled_navigation_and_read_only_secret_free_page(self):
+        self.assertEqual(self.url, '/auth/email/')
+        for name in ('sign-in', 'help'):
+            self.assertContains(self.client.get(reverse('auth:' + name)), self.url)
+        before = dict(self.client.session)
+        for method in ('get', 'head', 'get'):
+            with CaptureQueriesContext(connection) as queries:
+                response = getattr(self.client, method)(self.url)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn('no-store', response['Cache-Control'])
+            self.assertFalse([q['sql'] for q in queries if Workspace._meta.db_table in q['sql'].lower()])
+            if method == 'get':
+                for fragment in ('data-auth-action="primary-email"', 'type="email"', 'autocomplete="email"',
+                                 'autocomplete="one-time-code"', 'disabled', 'require JavaScript'):
+                    self.assertContains(response, fragment)
+                for fragment in (self.user.email, 'PRIVATE PRIMARY WORKSPACE', 'create an account', 'Sign up'):
+                    self.assertNotContains(response, fragment)
+            self.assertEqual(dict(self.client.session), before)
+        self.assertFalse(SignInCode.objects.exists())
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_feature_disabled_or_missing_sender_omits_links_and_refuses_before_identity(self):
+        for values in ({'EMAIL_SIGNIN_ENABLED': False}, {'MFA_EMAIL_FROM': ''}):
+            with self.subTest(values=values), override_settings(**values):
+                self.assertEqual(self.client.get(self.url).status_code, 404)
+                for name in ('sign-in', 'help'):
+                    self.assertNotContains(self.client.get(reverse('auth:' + name)), self.url)
+                request = RequestFactory().get(self.url)
+                request.user = SimpleLazyObject(lambda: self.fail('Disabled page resolved identity'))
+                self.assertEqual(auth_views.email_sign_in(request).status_code, 404)
+
+    def test_unsafe_methods_are_rejected_even_when_feature_disabled(self):
+        for enabled in (True, False):
+            with override_settings(EMAIL_SIGNIN_ENABLED=enabled):
+                for method in ('post', 'put', 'patch', 'delete', 'options'):
+                    response = getattr(self.client, method)(self.url)
+                    self.assertEqual((response.status_code, response['Allow']), (405, 'GET, HEAD'))
+        self.assertFalse(SignInCode.objects.exists())
+
+    def test_phase_routing_preserves_pending_enrollment_verified_and_invalid_state(self):
+        self.login()
+        before = dict(self.client.session)
+        self.assertEqual(self.client.get(self.url)['Location'], reverse('auth:verify'))
+        self.assertNotContains(self.client.get(reverse('auth:help')), self.url)
+        self.assertEqual(dict(self.client.session), before)
+        self.post('/api/auth/mfa/verify', {'code': self.codes[0]})
+        self.assertEqual(self.client.get(self.url)['Location'], '/app/')
+        self.post('/api/auth/logout', {})
+        self.login(self.plain)
+        self.assertEqual(self.client.get(self.url)['Location'], reverse('auth:enrollment-required'))
+        self.post('/api/auth/logout', {})
+        self.login()  # Establish a current cookie before mutating the disposable pending session.
+        session = self.client.session
+        session['mfa_pending'] = {'uid': self.user.pk, 'ts': int(time.time()) - 301}
+        session.save()
+        page = self.client.get(self.url)
+        self.assertContains(page, 'session changed')
+        self.assertNotContains(page, self.user.email)
+        self.assertNotIn('workspaces', page.context)
+
+    def test_existing_email_requires_independent_mfa_and_authorized_workspace_access(self):
+        old_key = self.client.session.session_key
+        done = self.verify(self.start())
+        self.assertEqual(done.json(), {'mfa_required': True, 'passkey_available': False, 'email_code_available': False})
+        self.assertEqual(self.client.session['mfa_pending']['primary_method'], 'email')
+        self.assertEqual(self.client.get(self.url)['Location'], reverse('auth:verify'))
+        self.assertEqual(self.client.get('/api/workspaces/').status_code, 401)
+        for path in ('/api/auth/mfa/email/send', '/api/auth/mfa/email/verify'):
+            denied = self.post(path, {'code': '123456'})
+            self.assertEqual((denied.status_code, denied.json()['code']), (403, 'mfa_method_not_allowed'))
+        done = self.post('/api/auth/mfa/verify', {'code': self.codes[0]})
+        self.assertEqual(done.status_code, 200)
+        self.assertNotEqual(self.client.session.session_key, old_key)
+        self.assertEqual([w['id'] for w in done.json()['workspaces']], [self.workspace.pk])
+        self.assertEqual(self.client.get(reverse('auth:continue'))['Location'], '/app/')
+        foreign = Workspace.objects.create(owner=self.plain, name='FOREIGN PRIMARY WORKSPACE')
+        self.assertEqual(self.client.get(f'/app/w/{foreign.pk}/pipeline/').status_code, 404)
+
+    def test_unenrolled_required_optional_and_accepted_primary_follow_existing_policy(self):
+        for required, satisfies in ((True, False), (False, False), (True, True)):
+            with self.subTest(required=required, satisfies=satisfies), override_settings(
+                    MFA_REQUIRED=required, EMAIL_SIGNIN_SATISFIES_MFA=satisfies):
+                self.client = APIClient(enforce_csrf_checks=True)
+                SignInCode.objects.update(created_at=timezone.now() - timedelta(hours=2))
+                done = self.verify(self.start(self.plain.email), self.plain.email)
+                self.assertIs(done.json()['new_account'], False)
+                target = '/auth/enrollment-required/' if required and not satisfies else '/app/'
+                self.assertEqual(self.client.get(reverse('auth:continue'))['Location'], target)
+                self.assertEqual('workspaces' in done.json(), not (required and not satisfies))
+                self.assertEqual(self.client.get('/api/workspaces/').status_code, 403 if required and not satisfies else 200)
+
+    def test_unknown_acknowledgment_never_provisions_under_hosted_policy(self):
+        counts = (User.objects.count(), Workspace.objects.count())
+        for address in (self.user.email, 'unknown@example.test'):
+            response = self.post('/api/auth/email/start', {'email': address, 'signup_open': True,
+                                                         'ADMIN_ONLY_ACCOUNT_PROVISIONING': False})
+            self.assertEqual((response.status_code, response.json()), (200, {'sent': True}))
+            self.assertIn('no-store', response['Cache-Control'])
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(self.verify('123456', 'unknown@example.test').status_code, 401)
+        self.assertEqual((User.objects.count(), Workspace.objects.count()), counts)
+        self.assertFalse(self.client.get('/api/auth/options').json()['signup_open'])
+
+    @override_settings(ADMIN_ONLY_ACCOUNT_PROVISIONING=False)
+    def test_historical_development_signup_is_not_presented_as_hosted_capability(self):
+        self.assertTrue(self.client.get('/api/auth/options').json()['signup_open'])
+        self.assertNotContains(self.client.get(self.url), 'create an account')
+        done = self.verify(self.start('development-only@example.test'), 'development-only@example.test')
+        self.assertIs(done.json()['new_account'], True)  # Isolated development compatibility only.
+        created = User.objects.get(email='development-only@example.test')
+        self.assertEqual(created.workspaces.count(), 1)
+        self.assertNotIn('workspaces', done.json())
+
+    def test_invalid_expired_and_replayed_codes_preserve_guess_accounting(self):
+        code = self.start()
+        row = SignInCode.objects.get(address=self.user.email)
+        wrong = '000000' if code != '000000' else '111111'
+        self.assertEqual(self.verify(wrong).status_code, 401)
+        row.refresh_from_db()
+        self.assertEqual(row.attempts, 1)
+        SignInCode.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
+        self.assertEqual(self.verify(code).status_code, 401)
+        row.refresh_from_db()
+        self.assertEqual(row.attempts, 1)
+        SignInCode.objects.update(created_at=timezone.now() - timedelta(hours=2))
+        fresh = self.start()
+        self.assertEqual(self.verify(fresh).status_code, 200)
+        self.assertEqual(self.verify(fresh).status_code, 401)
+        self.assertEqual(User.objects.count(), 2)
+        self.assertEqual(Workspace.objects.count(), 1)
+
+    def test_csrf_resend_throttle_and_simulated_mail_failure_remain_authoritative(self):
+        for path, data in (('/api/auth/email/start', {'email': self.user.email}),
+                           ('/api/auth/email/verify', {'email': self.user.email, 'code': '123456'})):
+            response = self.client.post(path, data, format='json')
+            self.assertEqual((response.status_code, response.json()['code']), (403, 'csrf_failed'))
+        code = self.start()
+        sent = len(mail.outbox)
+        again = self.post('/api/auth/email/start', {'email': self.user.email})
+        self.assertEqual((again.status_code, again.json()['code']), (429, 'email_code_wait'))
+        self.assertTrue(1 <= int(again['Retry-After']) <= 60)
+        self.assertEqual(len(mail.outbox), sent)
+        with override_settings(AUTH_THROTTLE_RATES={'email_signin': '1/min'}):
+            cache.clear()
+            self.assertEqual(self.post('/api/auth/email/start', {'email': self.user.email}).status_code, 429)
+            self.assertEqual(self.verify(code).json()['code'], 'throttled')
+        SignInCode.objects.update(created_at=timezone.now() - timedelta(hours=2))
+        with mock.patch('accounts.email_signin.EmailMessage.send', side_effect=OSError('synthetic failure')):
+            failure = self.post('/api/auth/email/start', {'email': self.user.email})
+            unknown = self.post('/api/auth/email/start', {'email': 'unknown@example.test'})
+        self.assertEqual((failure.status_code, failure.json()['code']), (502, 'email_code_send_failed'))
+        self.assertEqual((unknown.status_code, unknown.json()), (200, {'sent': True}))
+
+    def test_account_switching_never_exposes_previous_workspaces(self):
+        self.login()
+        self.post('/api/auth/mfa/verify', {'code': self.codes[0]})
+        before = self.client.session.session_key
+        done = self.verify(self.start(self.plain.email), self.plain.email)
+        self.assertNotIn('workspaces', done.json())
+        self.assertNotIn(self.workspace.name, str(done.json()))
+        self.assertNotEqual(self.client.session.session_key, before)
+        self.assertEqual(self.client.get(reverse('auth:continue'))['Location'], reverse('auth:enrollment-required'))
+        self.assertEqual(self.client.get(f'/app/w/{self.workspace.pk}/pipeline/').status_code, 302)

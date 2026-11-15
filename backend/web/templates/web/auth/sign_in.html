@@ -22,5 +22,6 @@
   <button id="auth-cancel" class="text-button" type="button" hidden>Stop waiting</button>
 </form>
 <div class="form-bottom"><a href="{% url 'auth:help' %}">Need help signing in?</a></div>
+{% if can_primary_email %}<a class="secondary" href="{% url 'auth:email-sign-in' %}">Sign in with an email code</a>{% endif %}
 <p class="fineprint">Your account may require an authenticator step before you can access applications.</p>
 {% endblock %}

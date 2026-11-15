@@ -19,6 +19,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=0)
     parser.add_argument('--gateway', action='store_true')
+    parser.add_argument('--no-primary-email', action='store_true')
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     sys.path.insert(0, str(ROOT / 'backend'))
@@ -32,13 +33,14 @@ def main():
         settings.ROOT_URLCONF = __name__
         settings.ALLOWED_HOSTS = ['127.0.0.1', 'localhost']
         settings.MFA_REQUIRED = True
-        settings.EMAIL_SIGNIN_ENABLED = False
         settings.EMAIL_SIGNUP_OPEN = False
+        settings.ADMIN_ONLY_ACCOUNT_PROVISIONING = True  # Hosted policy, not the historical dev signup exception.
         settings.AUTH_THROTTLE_RATES = {}
         settings.MAILERS = {'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}}
         settings.MFA_EMAIL_CODES_ENABLED = True
         settings.MFA_EMAIL_FROM = 'no-reply@example.test'
-        settings.EMAIL_SIGNIN_ENABLED = True  # Fixture-only API transition coverage; no native primary-email page.
+        settings.EMAIL_SIGNIN_ENABLED = not args.no_primary_email
+        settings.EMAIL_SIGNIN_SATISFIES_MFA = False
         settings.SESSION_COOKIE_NAME = 'jth_auth021_gateway' if args.gateway else 'jth_auth021_ordinary'
         settings.CSRF_COOKIE_NAME = 'jth_auth021_csrf_gateway' if args.gateway else 'jth_auth021_csrf'
         settings.SESSION_COOKIE_SECURE = False
@@ -54,7 +56,7 @@ def main():
         from django.contrib.staticfiles.views import serve
         from django.utils import timezone
         from accounts import mfa, totp
-        from accounts.models import User, Workspace, MfaDevice, EmailCode
+        from accounts.models import User, Workspace, MfaDevice, EmailCode, SignInCode
         from applications.models import Application
         call_command('migrate', verbosity=0)
         user = User.objects.create_user('native-demo', password='disposable-auth-password', email='synthetic@example.test')
@@ -64,18 +66,21 @@ def main():
         MfaDevice.objects.filter(user=user).update(email_codes_address='confirmed@example.test')
         workspace = Workspace.objects.create(owner=user, name='Synthetic native workspace')
         Application.objects.create(workspace=workspace, section='applications', company='SYNTHETIC AUTH PIPELINE', role_label='Test role')
-        plain = User.objects.create_user('native-setup', password='disposable-auth-password')
+        plain = User.objects.create_user('native-setup', password='disposable-auth-password', email='setup@example.test')
         Workspace.objects.create(owner=plain, name='PRIVATE ENROLLMENT WORKSPACE')
 
         def info(request):
             return JsonResponse({'user': user.username, 'setup_user': plain.username, 'workspace': workspace.pk,
-                                 'password': 'disposable-auth-password', 'primary_email': user.email})
+                                 'password': 'disposable-auth-password', 'primary_email': user.email, 'setup_email': plain.email})
 
         @csrf_exempt
         def control(request):
             if request.method != 'POST':
                 return HttpResponse(status=405)
             body = json.loads(request.body or '{}')
+            if body.get('reset_auth'):
+                from django.contrib.auth import logout
+                logout(request)  # Disposable fixture reset; ordinary pending logout is not a supported API action.
             if body.get('expire'):
                 pending = request.session.get('mfa_pending')
                 if isinstance(pending, dict):
@@ -86,6 +91,14 @@ def main():
                 EmailCode.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
             if body.get('age_email'):
                 EmailCode.objects.update(created_at=timezone.now() - timedelta(minutes=2))
+            if body.get('expire_primary'):
+                SignInCode.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
+            if body.get('age_primary'):
+                SignInCode.objects.update(created_at=timezone.now() - timedelta(hours=2))
+            if type(body.get('mfa_required')) is bool:
+                settings.MFA_REQUIRED = body['mfa_required']
+            if type(body.get('primary_enabled')) is bool:
+                settings.EMAIL_SIGNIN_ENABLED = body['primary_enabled']
             return HttpResponse(status=204)
 
         @csrf_exempt
@@ -93,8 +106,8 @@ def main():
             if request.method != 'POST':
                 return HttpResponse(status=405)
             body = json.loads(request.body or '{}')
-            if body.get('kind') == 'recovery':
-                value = recovery_codes[0]
+            if body.get('kind') in ('recovery', 'recovery-next'):
+                value = recovery_codes[1 if body.get('kind') == 'recovery-next' else 0]
             elif body.get('kind') == 'email':
                 value = re.search(r'code is (\d{6})', mail.outbox[-1].body).group(1)
             else:
@@ -103,7 +116,11 @@ def main():
 
         def stats(request):
             latest = EmailCode.objects.filter(device__user=user).order_by('-pk').first()
+            primary = SignInCode.objects.filter(address=user.email).order_by('-pk').first()
             return JsonResponse({'mail_count': len(getattr(mail, 'outbox', [])), 'email_codes': EmailCode.objects.count(),
+                                 'user_count': User.objects.count(), 'workspace_count': Workspace.objects.count(),
+                                 'primary_attempts': primary.attempts if primary else 0,
+                                 'primary_used': primary.used_at is not None if primary else False,
                                  'latest_to': mail.outbox[-1].to if getattr(mail, 'outbox', []) else [],
                                  'code_used': latest.used_at is not None if latest else False,
                                  'code_attempts': latest.attempts if latest else 0,

@@ -22,6 +22,7 @@
   <li><strong>Still unable to sign in?</strong> Contact the person who administers your account. There is no self-service password reset on this page.</li>
 </ol>
 <a class="secondary" href="/">Open existing sign-in interface</a>
+{% if can_primary_email %}<div class="form-bottom"><a href="{% url 'auth:email-sign-in' %}">Sign in with an email code</a></div>{% endif %}
 {% endif %}
 <div class="form-bottom"><a href="{% url 'auth:sign-in' %}">Return to sign-in</a><a href="{% url 'auth:continue' %}">Check sign-in state</a></div>
 <p class="fineprint">Leaving a page or stopping a request does not guarantee cancellation. Starting another sign-in requires an explicit submission.</p>
