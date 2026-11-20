@@ -14,7 +14,7 @@
 <a class="skip-link" href="#auth-content">Skip to sign-in content</a>
 <div class="auth-layout">
   <aside class="auth-brand" aria-label="JobTracker Hub">
-    <a class="wordmark" href="{% url 'auth:sign-in' %}" aria-label="JobTracker Hub sign in">
+    <a class="wordmark" href="{{ auth_links.sign_in }}" aria-label="JobTracker Hub sign in">
       <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18M10 13v2h4v-2"/></svg></span>
       <span>JobTracker<span class="brand-hub">Hub</span></span>
     </a>
@@ -33,7 +33,7 @@
       <label><input type="radio" name="auth-theme" data-theme-set="dark"> Dark</label>
       <label><input type="radio" name="auth-theme" data-theme-set="system" checked> System</label>
     </fieldset>
-    <main id="auth-content" class="auth-card" tabindex="-1">
+    <main id="auth-content" class="auth-card" tabindex="-1" data-auth-continue="{{ auth_links.continue_url }}">
       {% block content %}{% endblock %}
     </main>
     <p class="auth-footer">JobTracker Hub · A clearer view of your job search.</p>

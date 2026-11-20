@@ -4,7 +4,7 @@
 <p class="card-kicker">Welcome back</p>
 <h1>Sign in with email</h1>
 <p class="lead">Use the email address on your existing account. Your account may still require another verification step.</p>
-{% if restart %}<p class="feedback notice">This sign-in attempt expired or the session changed. Check or sign out of the previous account in the <a href="/">existing interface</a> before switching accounts.</p>{% endif %}
+{% if restart %}<p class="feedback notice">This sign-in attempt expired or the session changed. Check or sign out of the previous account in the <a href="{{ auth_links.existing }}">existing interface</a> before switching accounts.</p>{% endif %}
 {% include 'web/auth/includes/feedback.html' %}
 <form id="email-send-form" method="post" action="/api/auth/email/start" aria-label="Request a sign-in code">
   <div class="field"><label for="email">1. Account email address</label>
@@ -24,6 +24,6 @@
   </fieldset>
   <button id="auth-cancel" class="text-button" type="button" hidden>Stop waiting</button>
 </form>
-<nav class="form-bottom" aria-label="Other sign-in options"><a href="{% url 'auth:sign-in' %}">Use username and password</a><a href="{% url 'auth:help' %}">Sign-in help</a></nav>
+<nav class="form-bottom" aria-label="Other sign-in options"><a href="{{ auth_links.sign_in }}">Use username and password</a><a href="{{ auth_links.help }}">Sign-in help</a></nav>
 <p class="fineprint">Accounts are provided by your administrator. Code expiry and resend limits are controlled by the server. Stopping a request does not undo an email already sent.</p>
 {% endblock %}

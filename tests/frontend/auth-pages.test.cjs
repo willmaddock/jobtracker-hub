@@ -3,12 +3,12 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {createController, mount} = require('../../backend/web/static/web/auth.js');
 const deferred = () => { let resolve, reject; const promise = new Promise((a,b) => {resolve=a;reject=b;});return {promise,resolve,reject}; };
-function fixture(action='password', handler=async()=>({status:200,data:{}})) {
+function fixture(action='password', handler=async()=>({status:200,data:{}}), continuation) {
   const states=[],calls=[],paths=[];let clears=0,cancels=0,disposes=0;
   const controller=createController({action,client:{
     request(path,options){calls.push({path,options});return handler(path,options);},
     async cancel(){cancels++;},async dispose(){disposes++;}
-  },onState:s=>states.push(s),clearSensitive:()=>clears++,navigate:p=>paths.push(p)});
+  },onState:s=>states.push(s),clearSensitive:()=>clears++,navigate:p=>paths.push(p),continuation});
   return {controller,states,calls,paths,get clears(){return clears;},get cancels(){return cancels;},get disposes(){return disposes;}};
 }
 const password={username:'synthetic',password:'PASSWORD-CANARY'};
@@ -289,4 +289,35 @@ test('primary DOM preserves current-page address across requests but wipes it on
   f.env.document.hidden=true;f.events.visibilitychange();assert.equal(f.ids.email.value,'');
   f.ids.email.value=emailEntry.email;f.ids.code.value=emailEntry.code;f.events.pageshow({persisted:true});
   assert.equal(f.ids.email.value,'');assert.equal(f.ids.code.value,'');assert.deepEqual(f.paths,['/auth/continue/']);
+});
+
+test('server-rendered continuation is page-local and authentication JSON cannot replace it',async()=>{
+  const first='/auth/continue/?next=%2Fapp%2Faccount%2Fpreferences%2F';
+  const second='/auth/continue/?next=%2Fapp%2Fw%2F17%2Fpipeline%2F';
+  for(const target of [first,second]){
+    const f=fixture('password',async()=>({status:200,data:{redirect:'https://outside.example/',next:'/admin/',verified:true}}),target);
+    await f.controller.submit(password);assert.deepEqual(f.paths,[target]);
+    assert.equal(f.calls[0].options.body.next,undefined);assert.equal(f.calls.length,1);
+  }
+});
+test('continuation navigation cannot target an arbitrary path, origin or unsupported parameter',async()=>{
+  for(const value of ['https://outside.example/auth/continue/','//outside.example/auth/continue/',
+    '/app/','/auth/continue/../outside','/auth/continue/%2e%2e/','/auth/continue/?x=1',
+    '/auth/continue/?next=/app/&next=/admin/','/auth/continue/#fragment','/auth/continue/\\outside',
+    '/auth/continue/?next=\n/app/', '/auth/continue/?next='+'x'.repeat(16384)]){
+    const f=fixture('password',async()=>({status:200}),value);await f.controller.submit(password);
+    assert.deepEqual(f.paths,['/auth/continue/']);
+  }
+});
+test('auth BFCache recheck preserves only the current server-rendered continuation',()=>{
+  const f=domFixture();const target='/auth/continue/?next=%2Fapp%2Faccount%2Fprofile%2F';
+  f.ids['auth-content']={dataset:{authContinue:target}};mount(f.env);
+  f.ids.password.value='PASSWORD-CANARY';f.events.pageshow({persisted:true});
+  assert.deepEqual(f.paths,[target]);assert.equal(f.ids.password.value,'');assert.equal(f.calls.length,0);
+});
+test('guidance BFCache recheck also preserves a server-rendered destination without API calls',()=>{
+  const events={},paths=[],target='/auth/continue/?next=%2Fapp%2F';
+  mount({document:{getElementById:id=>id==='auth-content'?{dataset:{authContinue:target}}:null},
+    addEventListener:(key,fn)=>events[key]=fn,location:{replace:p=>paths.push(p)}});
+  events.pageshow({persisted:true});assert.deepEqual(paths,[target]);
 });

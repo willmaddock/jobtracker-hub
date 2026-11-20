@@ -11,6 +11,16 @@
 })(typeof window === 'object' ? window : globalThis, function () {
   'use strict';
   const CONTINUE = '/auth/continue/';
+  function safeContinuation(value) {
+    if (typeof value !== 'string' || value.length > 16384 || !value.startsWith(CONTINUE)
+        || /[\\\u0000-\u001f\u007f]/.test(value)) return CONTINUE;
+    try {
+      const url = new URL(value, 'https://native-auth.invalid');
+      if (url.origin !== 'https://native-auth.invalid' || url.pathname !== CONTINUE || url.hash
+          || [...url.searchParams.keys()].some(key => key !== 'next') || url.searchParams.getAll('next').length > 1) return CONTINUE;
+      return url.pathname + url.search;
+    } catch (_) { return CONTINUE; }
+  }
   const ACTIONS = Object.freeze({password: '/api/auth/login', totp: '/api/auth/mfa/verify',
     recovery: '/api/auth/mfa/verify', email: '/api/auth/mfa/email/verify', 'primary-email': '/api/auth/email/verify'});
   const MESSAGES = Object.freeze({
@@ -32,11 +42,12 @@
     email_invalid: 'Enter a valid account email address.'
   });
 
-  function createController({action, client, onState, clearSensitive, navigate}) {
+  function createController({action, client, onState, clearSensitive, navigate, continuation}) {
     if (!Object.hasOwn(ACTIONS, action)) throw new Error('Unsupported authentication form');
     let busy = false, blocked = false, closed = false, generation = 0;
     const primary = action === 'primary-email';
     let enabled = !primary, initialized = false;
+    const continueUrl = safeContinuation(continuation);
     function emit(value) { onState(Object.freeze(value)); }
     function ready() { emit({phase: 'ready', message: '', code: '', status: 0, retryAfter: null}); }
     if (primary) emit({phase: 'loading', message: 'Checking email sign-in availability…', code: '', status: 0, retryAfter: null});
@@ -97,7 +108,7 @@
         }
         blocked = true;
         emit({phase: 'checking', message: 'Checking your sign-in state…', code: '', status: response.status, retryAfter: null});
-        navigate(CONTINUE); // Never interpret JSON flags as permission to enter /app/.
+        navigate(continueUrl); // Only the server-rendered continuation; JSON never grants access.
       } catch (error) {
         if (closed || current !== generation) return;
         const code = typeof error?.code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(error.code) ? error.code : 'request_failed';
@@ -159,8 +170,9 @@
 
   function mount(env) {
     const doc = env.document, form = doc.getElementById('auth-form');
+    const continueUrl = safeContinuation(doc.getElementById('auth-content')?.dataset.authContinue);
     if (!form) {
-      env.addEventListener('pageshow', event => { if (event.persisted) env.location.replace(CONTINUE); });
+      env.addEventListener('pageshow', event => { if (event.persisted) env.location.replace(continueUrl); });
       return;
     }
     const fields = doc.getElementById('auth-fields'), status = doc.getElementById('auth-status'),
@@ -182,7 +194,7 @@
     let controller;
     try {
       controller = createController({action: form.dataset.authAction, client: env.JTHAuthClient.createClient(),
-        navigate: path => env.location.replace(path), clearSensitive,
+        navigate: path => env.location.replace(path), clearSensitive, continuation: continueUrl,
         onState(state) {
           fields.disabled = ['loading', 'busy', 'blocked', 'checking', 'left'].includes(state.phase);
           if (primary) inputs.filter(input => input.name === 'email').forEach(input => { input.disabled = fields.disabled; });
@@ -240,7 +252,7 @@
       if (event.persisted) {
         inputs.forEach(input => { input.value = ''; });
         void controller.abandon();
-        env.location.replace(CONTINUE);
+        env.location.replace(continueUrl);
       }
     });
     void controller.initialize();

@@ -205,7 +205,7 @@ def main():
             check('Existing middleware admits Pipeline only after actual TOTP completion', "document.body.innerText.includes('SYNTHETIC AUTH PIPELINE')", browser)
             check('Verified direct sign-in navigation returns to existing application', "fetch('/auth/sign-in/').then(r=>new URL(r.url).pathname.startsWith('/app/w/'))", browser)
             browser.navigate(origin + '/auth/help/')
-            check('Help has no invented reset or unsupported native factor routes', r"![...document.links].some(a=>/password\/reset|auth\/existing|auth\/passkey/.test(a.pathname))", browser)
+            check('Help has no invented reset or unsupported native factor routes', r"![...document.links].some(a=>/password\/reset|auth\/unsupported|auth\/passkey/.test(a.pathname))", browser)
             browser.evaluate('history.back()')
             browser.wait("location.pathname.startsWith('/app/w/')")
             check('Browser Back retains server-authorized application state', "document.body.innerText.includes('SYNTHETIC AUTH PIPELINE')", browser)
@@ -225,7 +225,7 @@ def main():
             fill(browser, {'username': info['setup_user'], 'password': info['password']})
             submit(browser)
             browser.wait("location.pathname==='/auth/enrollment-required/'")
-            check('Enrollment is guidance and explicit ordinary-root handoff', "!document.getElementById('auth-form') && [...document.links].some(a=>a.pathname==='/'&&a.textContent.includes('setup'))", browser)
+            check('Enrollment is guidance and explicit ordinary-root handoff', "!document.getElementById('auth-form') && [...document.links].some(a=>a.pathname==='/auth/existing/'&&a.textContent.includes('setup'))", browser)
             screenshot(browser, 'enrollment-required')
             check('GET enrollment guidance did not start enrollment', "fetch('/api/auth/mfa/status').then(r=>r.json()).then(x=>!x.enrolled&&!x.verified)", browser)
             # The existing interface is a deliberate handoff, not new native enrollment.
@@ -515,10 +515,150 @@ def main():
             check('Optional-MFA primary completion still uses server-authorized application routing', "fetch('/api/auth/me').then(r=>r.json()).then(x=>x.username===" + json.dumps(info['setup_user']) + '&&Array.isArray(x.workspaces))', alt)
             control({'mfa_required': True})
 
+
+            # Safe continuation remains explicit; root still serves the original interface.
+            control({'reset_auth': True})
+            alt.navigate(origin + '/auth/sign-in/?next=%2F%2Foutside.example%2F')
+            alt.wait("!document.getElementById('auth-fields').disabled")
+            check('Crafted return intent cannot produce an unsafe continuation or handoff link',
+                  "document.getElementById('auth-content').dataset.authContinue==='/auth/continue/' && [...document.links].every(a=>a.origin===location.origin)", alt)
+            target = '/app/account/preferences/'
+            return_query = '?' + __import__('urllib.parse', fromlist=['urlencode']).urlencode({'next': target})
+            alt.navigate(origin + '/auth/sign-in/' + return_query)
+            alt.wait("!document.getElementById('auth-fields').disabled")
+            check('Native return context is server-generated and contains no shared return pointer',
+                  "new URL(document.getElementById('auth-content').dataset.authContinue,location.origin).pathname==='/auth/continue/' && !sessionStorage.getItem('next') && !localStorage.getItem('next')", alt)
+            alt.click('a[href^="/auth/email/"]')
+            alt.wait("location.pathname==='/auth/email/' && !document.getElementById('auth-fields').disabled")
+            check('Method switch preserves the same canonical return intent',
+                  'new URLSearchParams(location.search).get("next")===' + json.dumps(target), alt)
+            alt.click('a[href^="/auth/sign-in/"]')
+            alt.wait("location.pathname==='/auth/sign-in/' && !document.getElementById('auth-fields').disabled")
+            fill(alt, {'username': info['setup_user'], 'password': info['password']})
+            submit(alt)
+            alt.wait("location.pathname==='/auth/enrollment-required/'")
+            check('Enrollment guidance retains its explicit compatibility handoff and return target',
+                  '[...document.links].some(a=>a.pathname==="/auth/existing/"&&new URLSearchParams(a.search).get("next")===' + json.dumps(target) + ')', alt)
+            screenshot(alt, 'continuation-enrollment-guidance')
+            alt.click('a[href^="/auth/existing/"]')
+            alt.wait("location.pathname==='/auth/existing/' && !!document.getElementById('compatibility-start') && !document.getElementById('compatibility-start').disabled")
+            check('Compatibility GET is passive until deliberate mounting of the existing interface',
+                  "fetch('/__fixture/stats/').then(r=>r.json()).then(x=>!x.setup_started&&!x.setup_enrolled&&x.setup_recovery_count===0)", alt)
+            check('Compatibility return link is keyboard reachable',
+                  "(()=>{document.getElementById('compatibility-start').focus();return document.activeElement.id==='compatibility-start'})()", alt)
+            alt.key('Tab')
+            check('Compatibility keyboard focus reaches the safe return link', "document.activeElement.id==='compatibility-return'", alt)
+            viewport(alt, 390, 844)
+            check('Compatibility landing has no horizontal overflow at 390px', 'document.documentElement.scrollWidth<=innerWidth', alt)
+            contrast_data['compatibility-passive'] = contrast(alt)
+            screenshot(alt, 'compatibility-passive-mobile')
+            viewport(alt, 320, 844)
+            check('Compatibility landing has no horizontal overflow at 320px', 'document.documentElement.scrollWidth<=innerWidth', alt)
+            screenshot(alt, 'compatibility-passive-narrow')
+            viewport(alt, 1440)
+            screenshot(alt, 'compatibility-passive-desktop')
+            alt.click('#compatibility-start')
+            alt.wait("document.body.innerText.includes('Set up two-step verification') && !!document.querySelector('.auth-input.auth-code')")
+            check('Explicit mount reuses real existing enrollment and does not issue recovery codes early',
+                  "fetch('/__fixture/stats/').then(r=>r.json()).then(x=>x.setup_started&&!x.setup_enrolled&&x.setup_recovery_count===0)", alt)
+            setup_code = synthetic_code('setup-totp')
+            alt.evaluate('(()=>{const input=document.querySelector(".auth-input.auth-code");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,' + json.dumps(setup_code) + ');input.dispatchEvent(new Event("input",{bubbles:true}));})()')
+            alt.evaluate('document.querySelector("#root form").requestSubmit()')
+            alt.wait("document.body.innerText.includes('I have saved these codes')")
+            check('Existing recovery-code acknowledgment remains required by the existing interface',
+                  "[...document.querySelectorAll('#root button')].some(b=>b.textContent==='Continue'&&b.disabled)", alt)
+            alt.click('#root input[type="checkbox"]')
+            alt.evaluate("[...document.querySelectorAll('#root button')].find(b=>b.textContent==='Continue').click()")
+            alt.wait("document.body.innerText.includes('Signed in as')")
+            check('Existing enrollment issues the normal single set of recovery codes',
+                  "fetch('/__fixture/stats/').then(r=>r.json()).then(x=>x.setup_enrolled&&x.setup_recovery_count===10)", alt)
+            alt.click('#root [aria-label="Open profile menu"]')
+            alt.evaluate("[...document.querySelectorAll('#root button')].find(b=>b.textContent.startsWith('Account settings')).click()")
+            alt.wait("!!document.querySelector('#root section[aria-label=Security]') && document.body.innerText.includes('Two-step verification is on')")
+            check('Compatibility retains existing account-security and passkey interfaces',
+                  "document.querySelector('#root section[aria-label=Security]').textContent.includes('Passkeys')", alt)
+            alt.click('#compatibility-return')
+            alt.wait("location.pathname==='/app/account/preferences/'")
+            check('Enrollment returns deliberately to the validated native destination without a loop',
+                  'document.body.innerText.includes("Preferences")', alt)
+            # Target ownership is still authoritative: the setup account cannot access demo's workspace.
+            check('Cross-account return target receives the existing ownership rejection',
+                  "fetch('/auth/continue/?next='+encodeURIComponent('/app/w/" + str(info['workspace']) + "/pipeline/')).then(r=>r.status===404)", alt)
+            # Empty-workspace fallback preserves the existing authenticated creation capability.
+            alt.navigate(origin + '/auth/help/')
+            alt.evaluate("window.JTHAuthClient.createClient().request('/api/auth/logout',{method:'POST'})")
+            control({'mfa_required': False})
+            go('/auth/sign-in/')
+            fill(alt, {'username': info['empty_user'], 'password': info['password']})
+            submit(alt)
+            alt.wait("location.pathname==='/app/' && document.body.innerText.includes('No tracker yet')")
+            check('Empty-workspace guidance exposes a supported handoff without creating a workspace',
+                  "[...document.links].some(a=>a.pathname==='/auth/existing/') && fetch('/__fixture/stats/').then(r=>r.json()).then(x=>x.empty_workspaces===0)", alt)
+            alt.click('a[href^="/auth/existing/"]')
+            alt.wait("!!document.getElementById('compatibility-start') && !document.getElementById('compatibility-start').disabled")
+            alt.click('#compatibility-start')
+            alt.wait("document.body.innerText.includes('New workspace name')")
+            alt.evaluate("(()=>{const input=document.querySelector('#root form input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Synthetic explicit workspace');input.dispatchEvent(new Event('input',{bubbles:true}));})()")
+            alt.evaluate("document.querySelector('#root form').requestSubmit()")
+            alt.wait("fetch('/__fixture/stats/').then(r=>r.json()).then(x=>x.empty_workspaces===1)")
+            alt.click('#compatibility-return')
+            alt.wait("location.pathname.startsWith('/app/w/')")
+            check('Existing owned-workspace creation returns to native Pipeline', "document.body.innerText.includes('Applications')", alt)
+            check('Ordinary root binding is unchanged', "fetch('/').then(r=>r.text()).then(x=>x.includes('window.JTH_DJANGO = true;')&&!x.includes('id=\"compatibility-start\"'))", alt)
+
+            # Record actual history restoration; never infer a privacy exposure from source.
+            alt.navigate(origin + '/auth/help/')
+            alt.evaluate("window.JTHAuthClient.createClient().request('/api/auth/logout',{method:'POST'})")
+            control({'mfa_required': True, 'history_phase': 'before-logout'})
+            history_hook = """(()=>{
+              window.__privacyPageshow=null;
+              addEventListener('pageshow',event=>{
+                const observation={persisted:event.persisted,private_visible:document.body.innerText.includes('SYNTHETIC AUTH PIPELINE'),path:location.pathname,navigation_type:performance.getEntriesByType('navigation')[0]?.type||''};
+                window.__privacyPageshow=observation;
+                fetch('/__fixture/history/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(observation),keepalive:true});
+              });
+            })()"""
+            probe = tab(origin + '/auth/sign-in/', source=history_hook)
+            probe.wait("!document.getElementById('auth-fields').disabled")
+            fill(probe, {'username': info['user'], 'password': info['password']})
+            submit(probe)
+            probe.wait("location.pathname==='/auth/verify/' && !!document.getElementById('code') && !document.getElementById('auth-fields').disabled")
+            probe.navigate(origin + '/auth/recovery/')
+            probe.wait("!document.getElementById('auth-fields').disabled")
+            fill(probe, {'code': synthetic_code('recovery-privacy')})
+            submit(probe)
+            probe.wait("document.body.innerText.includes('SYNTHETIC AUTH PIPELINE')")
+            private_url = origin + '/app/w/' + str(info['workspace']) + '/pipeline/'
+            probe.navigate(origin + '/app/account/preferences/')
+            probe.navigate(private_url)
+            probe.click('#account-trigger')
+            probe.click('.sign-out')
+            probe.wait("location.pathname==='/'")
+            check('History diagnostic confirms authoritative logout before traversal', "fetch('/api/auth/me').then(r=>r.status===401)", probe)
+            control({'history_phase': 'after-logout'})
+            privacy = {'browser': probe.command('Browser.getVersion')['product'], 'root_cutover': False, 'observations': []}
+            for direction in ('back', 'forward', 'back'):
+                count = probe.evaluate("fetch('/__fixture/history/').then(r=>r.json()).then(x=>x.events.filter(e=>e.phase==='after-logout').length)")
+                probe.evaluate('history.' + direction + '()')
+                probe.wait("fetch('/__fixture/history/').then(r=>r.json()).then(x=>x.events.filter(e=>e.phase==='after-logout').length>" + str(count) + ')')
+                observation = probe.evaluate("({path:location.pathname,private_visible:document.body.innerText.includes('SYNTHETIC AUTH PIPELINE'),pageshow:window.__privacyPageshow})")
+                observation['direction'] = direction
+                observation['api_status'] = probe.evaluate("fetch('/api/auth/me').then(r=>r.status)")
+                privacy['observations'].append(observation)
+                if observation['private_visible']:
+                    screenshot(probe, 'history-private-restoration-' + str(len(privacy['observations'])))
+            privacy['events'] = probe.evaluate("fetch('/__fixture/history/').then(r=>r.json()).then(x=>x.events)")
+            privacy['exposure_confirmed'] = any(o['private_visible'] and o['api_status']==401 for o in privacy['observations'])
+            privacy['actual_bfcache_observed'] = any(o.get('pageshow',{}).get('persisted') for o in privacy['observations'])
+            (artifacts / 'history-privacy.json').write_text(json.dumps(privacy, indent=2))
+            print('HISTORY_PRIVACY ' + json.dumps(privacy), flush=True)
+            check('History privacy diagnostic recorded actual navigation and server admission',
+                  json.dumps(all(o['api_status']==401 for o in privacy['observations'])), probe)
+
             gateway_origin, _ = fixture(gateway=True)
             # Empty 404 main-frame replies may be replaced by Chrome's error page.
             # Observe the real refusal over same-origin fetch from a public fixture.
-            check('Gateway native authentication pages refuse access without context bootstrap', 'Promise.all(' + json.dumps(['/auth/sign-in/', '/auth/continue/', '/auth/verify/', '/auth/help/', '/auth/enrollment-required/', '/auth/recovery/', '/auth/verify/email/', '/auth/email/']) + '.map(p=>fetch(' + json.dumps(gateway_origin) + "+p).then(r=>r.status))).then(x=>x.every(s=>s===404))", tab(gateway_origin + '/__fixture/info/'))
+            check('Gateway native authentication pages refuse access without context bootstrap', 'Promise.all(' + json.dumps(['/auth/sign-in/', '/auth/continue/', '/auth/verify/', '/auth/help/', '/auth/enrollment-required/', '/auth/recovery/', '/auth/verify/email/', '/auth/email/', '/auth/existing/']) + '.map(p=>fetch(' + json.dumps(gateway_origin) + "+p).then(r=>r.status))).then(x=>x.every(s=>s===404))", tab(gateway_origin + '/__fixture/info/'))
             check('No uncaught JavaScript errors in native auth tabs', json.dumps(not any(b.exceptions for b in browsers)), browser)
             (artifacts / 'contrast.json').write_text(json.dumps(contrast_data, indent=2))
             (artifacts / 'results.json').write_text(json.dumps(results, indent=2))

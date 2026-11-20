@@ -1,2 +1,2 @@
 {% extends "web/base.html" %}
-{% block content %}<h1>No tracker yet</h1><p class="sub">Creating a tracker comes in the next step.</p>{% endblock %}
+{% block content %}<h1>No tracker yet</h1>{% if request.gateway_lineage %}<p class="sub">Creating a tracker comes in the next step.</p>{% else %}<p class="sub">Create a workspace in the existing Django interface, then return to the application.</p>{% url "web:home" as app_home %}<p><a href="{% url 'auth:existing' %}?next={{ app_home|urlencode }}">Open existing workspace creation</a></p>{% endif %}{% endblock %}

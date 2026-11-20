@@ -3,6 +3,24 @@ from core.frontend import FRONTEND
 
 
 class FrontendEntryTests(SimpleTestCase):
+    def test_compatibility_renderer_is_explicit_passive_and_keeps_root_unchanged(self):
+        root = self.client.get('/')
+        expected = (FRONTEND / 'index.html').read_text().replace(
+            '<!-- DJANGO_FOUNDATION_BOOTSTRAP -->', '<script>window.JTH_DJANGO = true;</script>')
+        self.assertEqual(root.content.decode(), expected)
+        page = self.client.get('/auth/existing/')
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'id="compatibility-start"')
+        self.assertContains(page, 'compatibilityStart.addEventListener("click"')
+        self.assertContains(page, 'id="compatibility-return" href="/auth/continue/"')
+        self.assertContains(page, 'src="/api-client.js"')
+        self.assertContains(page, 'https://cdnjs.cloudflare.com/')
+        self.assertNotIn('Content-Security-Policy', page)
+        self.assertIn("script-src 'self'", self.client.get('/auth/sign-in/')['Content-Security-Policy'])
+        self.assertIn('no-store', page['Cache-Control'])
+        self.assertEqual(page['Referrer-Policy'], 'no-referrer')
+        self.assertEqual(self.client.head('/auth/existing/').content, b'')
+
     def test_explicit_django_entry_and_legacy_source(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)

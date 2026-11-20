@@ -20,9 +20,9 @@
   <button id="auth-cancel" class="text-button" type="button" hidden>Stop waiting</button>
 </form>
 <nav class="form-bottom" aria-label="Other verification methods">
-{% if can_totp %}<a href="{% url 'auth:verify' %}">Use your authenticator</a>{% endif %}
-{% if can_recovery %}<a href="{% url 'auth:recovery' %}">Use a saved recovery code</a>{% endif %}
-<a href="{% url 'auth:help' %}">Sign-in help</a>
+{% if can_totp %}<a href="{{ auth_links.verify }}">Use your authenticator</a>{% endif %}
+{% if can_recovery %}<a href="{{ auth_links.recovery }}">Use a saved recovery code</a>{% endif %}
+<a href="{{ auth_links.help }}">Sign-in help</a>
 </nav>
 <p class="fineprint">The server controls expiry, resend limits and verification lockouts. Leaving this page or stopping a request does not undo a code already sent.</p>
 {% endblock %}

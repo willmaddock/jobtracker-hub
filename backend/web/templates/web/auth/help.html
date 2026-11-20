@@ -6,24 +6,24 @@
 {% if enrollment %}
 <p class="lead">Your account requires authenticator setup before you can open applications.</p>
 <p class="feedback notice">Setup currently takes place in the existing Django sign-in interface. Opening this guidance page has not started enrollment.</p>
-<a class="primary" href="/">Open existing setup interface <span aria-hidden="true">→</span></a>
-<p class="fineprint">Complete setup and save the recovery codes delivered there. Then return to <a href="{% url 'auth:continue' %}">check sign-in state</a>.</p>
+<a class="primary" href="{{ auth_links.existing }}">Open existing setup interface <span aria-hidden="true">→</span></a>
+<p class="fineprint">Complete setup and save the recovery codes delivered there. Then return to <a href="{{ auth_links.continue_url }}">check sign-in state</a>.</p>
 {% else %}
 <p class="lead">Use the sign-in options already available for your account.</p>
 {% if unavailable %}<p class="feedback notice">This verification method is not available for the current sign-in. Check the available methods or your account administrator's guidance. Changing methods does not bypass an account-wide verification lockout.</p>{% endif %}
 {% if can_totp or can_recovery or can_email %}<nav class="form-bottom" aria-label="Available verification methods">
-{% if can_totp %}<a href="{% url 'auth:verify' %}">Use your authenticator</a>{% endif %}
-{% if can_recovery %}<a href="{% url 'auth:recovery' %}">Use a saved recovery code</a>{% endif %}
-{% if can_email %}<a href="{% url 'auth:email-mfa' %}">Use an emailed verification code</a>{% endif %}
+{% if can_totp %}<a href="{{ auth_links.verify }}">Use your authenticator</a>{% endif %}
+{% if can_recovery %}<a href="{{ auth_links.recovery }}">Use a saved recovery code</a>{% endif %}
+{% if can_email %}<a href="{{ auth_links.email_mfa }}">Use an emailed verification code</a>{% endif %}
 </nav>{% endif %}
 <ol class="help-list">
   <li><strong>Check your credentials.</strong> Use the username and password provided for your account.</li>
   <li><strong>Need another verification method?</strong> The existing interface shows supported options when eligible. Previously saved recovery codes are single use.</li>
   <li><strong>Still unable to sign in?</strong> Contact the person who administers your account. There is no self-service password reset on this page.</li>
 </ol>
-<a class="secondary" href="/">Open existing sign-in interface</a>
-{% if can_primary_email %}<div class="form-bottom"><a href="{% url 'auth:email-sign-in' %}">Sign in with an email code</a></div>{% endif %}
+<a class="secondary" href="{{ auth_links.existing }}">Open existing sign-in interface</a>
+{% if can_primary_email %}<div class="form-bottom"><a href="{{ auth_links.email_sign_in }}">Sign in with an email code</a></div>{% endif %}
 {% endif %}
-<div class="form-bottom"><a href="{% url 'auth:sign-in' %}">Return to sign-in</a><a href="{% url 'auth:continue' %}">Check sign-in state</a></div>
+<div class="form-bottom"><a href="{{ auth_links.sign_in }}">Return to sign-in</a><a href="{{ auth_links.continue_url }}">Check sign-in state</a></div>
 <p class="fineprint">Leaving a page or stopping a request does not guarantee cancellation. Starting another sign-in requires an explicit submission.</p>
 {% endblock %}

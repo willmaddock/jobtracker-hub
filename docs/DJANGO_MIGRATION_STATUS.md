@@ -1,5 +1,105 @@
 # Django migration: current status
 
+## AUTH-02.4A — ordinary compatibility and safe continuation — 2026-11-19
+
+Implemented, uncommitted and awaiting review on `feature/django-templates-uiux` from
+`bdc302eab7f948f4b5b9ca1e9aa0ec2c64e321af`. Earlier UI, AUTH, SEC-AUTH and SEC-PROV
+checkpoints remain committed ancestors. Django templates remain the hosted-product direction;
+React/FastAPI remains the functional reference and fallback. Historical sections below record
+their pre-commit states, not permission to resume later checkpoints.
+
+Ordinary-only `auth:existing` (`/auth/existing/`) supports GET/HEAD, rejects other methods with
+405 and refuses gateway access before private identity/projection resolution. It renders the
+existing ordinary React source with its established inline/CDN asset policy; native CSP remains
+unchanged. An explicit keyboard-accessible opening button defers the existing component mount,
+whose enrollment bootstrap can POST. Compatibility GET/HEAD therefore does not start enrollment
+or create workspaces. The renderer checks its exact legacy mount marker and fails closed if it
+changes; this temporary source coupling requires review when the legacy bootstrap changes.
+The original ordinary root HTML remains byte-identical. Gateway root, LOGIN_URL, middleware,
+root-shadowing fixtures and private application shell/cache behavior remain unchanged.
+
+Native guidance links to this explicit handoff and retains a deliberate state-check return.
+Real Chromium exercises existing authenticator setup, recovery-code issuance and acknowledgment,
+the account-security/passkey panel and explicit owned-workspace creation, then returns through
+native continuation without an enrollment loop or empty-workspace dead end. No new enrollment,
+recovery, passkey or provisioning implementation is introduced. Gateway empty-workspace guidance
+retains its previous behavior and does not reverse an unavailable ordinary auth namespace.
+
+Continuation respects existing optional-MFA admission only for an active authenticated session
+whose session identity agrees and has no pending marker. ANY pending marker, including malformed,
+expired or inconsistent values, takes precedence. No verification proof or session return pointer
+is created. The read-only projection, MFA middleware and API authority remain unchanged.
+
+`next` permits only canonical `web:home`, `web:pipeline`, `web:profile` and `web:preferences`
+paths, reconstructed through route resolution/reversal. Bounded positive IDs, explicit query
+allowlists, strict UTF-8 decoding and size/field limits reject external, ambiguous, nested,
+malformed, control-character, mutation and unsupported destinations. Existing Pipeline encoding
+preserves repeated statuses and reserved characters. Literal escape-looking search text is
+conservatively rejected as ambiguous nested encoding. Destination ownership guards still reject
+foreign workspaces. Validated intent stays in the current navigation's links, never shared session
+state. Native JS uses only the server-rendered continuation URL, ignores authentication JSON
+redirects and retains duplicate/stale guards, lifecycle clearing and no automatic replay.
+
+**Confirmed privacy blocker for AUTH-02.4B: actual private-page BFCache restoration after logout.**
+Chromium `Chrome/157.0.8103.78`, with NO root cutover, authenticated a synthetic account, visited
+Pipeline/Preferences/Pipeline, then signed out using the account menu's existing POST logout.
+`/api/auth/me` returned 401. Back visibly restored `SYNTHETIC AUTH PIPELINE` with
+`pageshow.persisted=true` while both the API and fixture server confirmed unauthenticated state.
+Forward showed public `/` (`persisted=false`, navigation type `back_forward`); a second Back
+repeated the private restoration and 401. This is cached rendered content exposure, not renewed
+server authorization. The diagnostic records the exposure; its passing harness assertions do
+NOT establish privacy acceptance. No shell/cache correction is included in AUTH-02.4A.
+
+Proposed separately authorized correction boundary: `backend/web/views.py` for private response
+cache controls; `backend/web/static/web/shell.js` for concealing private documents before history
+snapshots and requiring fresh server admission before revealing restored content;
+`backend/web/tests.py` and `tests/frontend/run_auth_templates.py` for cache and real-history
+regressions; this status document for evidence. Do not rely on Cache-Control alone to prevent
+BFCache exposure. Test Back/Forward after logout, expiration and account changes, with no visible
+private-content flash, while preserving authorized navigation, forms and gateway contracts.
+This is a proposed isolated security checkpoint, not implementation authorization or root-cutover
+approval. Profile/Preferences already have `never_cache`; include their restored DOM in testing.
+Private history restoration in the legacy compatibility interface and other private document
+surfaces was not established by this Pipeline diagnostic; investigate those before finalizing
+the separate security checkpoint's scope.
+
+Fresh verification uses isolated SQLite databases/media, synthetic accounts, in-memory email
+and disposable Chromium profiles. No real tracker data, deployment secrets or external SMTP:
+
+- Focused native auth/continuation and root rendering: **49 passed**, including nine new
+  continuation tests. Optional enrolled/unenrolled sessions, all pending-marker precedence,
+  unchanged session markers, canonical/unsafe returns and foreign ownership are covered.
+- Complete ordinary Django: **1,706 run, 1,693 passed, 13 PostgreSQL-only skips**, including
+  existing account/security, production provisioning, Pipeline and DOCX regressions.
+- Complete gateway Django: **122 run, 120 passed, two PostgreSQL-only skips**.
+- All frontend JavaScript regressions: **188 passed**, no skips, including four new continuation
+  tests for trusted navigation, unsafe fallback and form/guidance lifecycle rechecks.
+- Native authentication Chromium: **201 assertions passed**, clean exit; the separate history
+  privacy gate FAILED as described above. Existing Django-template Chromium: **145 passed**;
+  existing gateway Chromium security: **83 passed**. These include prior password/TOTP, recovery,
+  emailed-MFA, primary-email and hosted-provisioning behaviors, not historical count substitutes.
+- Full-resolution native Light/Dark and mobile, compatibility desktop/390px/320px, enrollment
+  guidance and synthetic privacy-evidence screenshots captured. Sampled native text contrast
+  minimum **5.51:1** in both themes; compatibility landing minimum **5.71:1** in its sampled
+  legacy theme. Keyboard handoff focus and no horizontal overflow at 390px/320px verified.
+  Screenshots exclude usable credentials/codes; the privacy canary is intentionally synthetic.
+- Repository-wide Ruff and combined Git whitespace/inventory checks: **passed**.
+
+The first sandboxed gateway suite could not bind its local HTTP stub, producing a setup error
+and cascading transaction assertions. The rerun with loopback access passed without source or
+assertion changes. Initial native browser startup had the same sandbox socket restriction.
+Earlier temporary evidence was no longer available between sessions; these checks were rerun
+on the current implementation. Legacy pytest was not rerun. Safari, Firefox, actual 200% zoom,
+manual assistive technology, PostgreSQL concurrency, real SMTP/shared-cache throttling, physical
+WebAuthn and production deployment remain unverified. Legacy `jth_theme` and native `jth-theme`
+storage, styling and CDN/offline behavior are distinct; parity is not claimed.
+
+Exactly 20 authorized existing files change; no new AUTH-02.4A files. Authentication APIs,
+SEC-AUTH-01/02, SEC-PROV-01, gateway production/protocols, models/migrations, dependencies, CI,
+DOCX and Pipeline/account business behavior remain unchanged. Protected branch refs are preserved.
+No staging, commit, push, merge, rebase, branch switch, AUTH-02.4B root cutover or separate gateway
+tracker-context safeguard is included. The history-privacy blocker needs its own authorization.
+
 ## AUTH-02.3 — conditional native primary email sign-in — 2026-11-14
 
 Implemented, uncommitted and awaiting review on `feature/django-templates-uiux` from

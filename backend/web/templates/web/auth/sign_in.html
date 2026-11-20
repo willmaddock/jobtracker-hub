@@ -4,7 +4,7 @@
 <p class="card-kicker">Welcome back</p>
 <h1>{% if restart %}Start a fresh sign-in{% else %}Sign in to your workspace{% endif %}</h1>
 <p class="lead">Use your administrator-provided username and password to continue.</p>
-{% if restart %}<div class="feedback notice" id="restart-guidance">This sign-in attempt expired or the session changed. Enter your credentials to start a fresh attempt. If you were switching accounts, use the <a href="/">existing sign-in interface</a> to check or sign out of the previous account first. Leaving a page does not cancel a pending attempt.</div>{% endif %}
+{% if restart %}<div class="feedback notice" id="restart-guidance">This sign-in attempt expired or the session changed. Enter your credentials to start a fresh attempt. If you were switching accounts, use the <a href="{{ auth_links.existing }}">existing sign-in interface</a> to check or sign out of the previous account first. Leaving a page does not cancel a pending attempt.</div>{% endif %}
 {% include 'web/auth/includes/feedback.html' %}
 <form id="auth-form" data-auth-action="password" method="post" action="/api/auth/login">
   <fieldset id="auth-fields" disabled>
@@ -21,7 +21,7 @@
   </fieldset>
   <button id="auth-cancel" class="text-button" type="button" hidden>Stop waiting</button>
 </form>
-<div class="form-bottom"><a href="{% url 'auth:help' %}">Need help signing in?</a></div>
-{% if can_primary_email %}<a class="secondary" href="{% url 'auth:email-sign-in' %}">Sign in with an email code</a>{% endif %}
+<div class="form-bottom"><a href="{{ auth_links.help }}">Need help signing in?</a></div>
+{% if can_primary_email %}<a class="secondary" href="{{ auth_links.email_sign_in }}">Sign in with an email code</a>{% endif %}
 <p class="fineprint">Your account may require an authenticator step before you can access applications.</p>
 {% endblock %}

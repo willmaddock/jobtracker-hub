@@ -35,6 +35,25 @@ PW = "pw123456"
 
 @override_settings(JTH_GATEWAY=True, ROOT_URLCONF=__name__, MFA_REQUIRED=False)
 class ContextTests(TestCase):
+    @override_settings(ROOT_URLCONF='config.urls')
+    def test_real_gateway_root_stays_gateway_and_refuses_ordinary_compatibility(self):
+        before = self.state()
+        root = self.client.get('/')
+        self.assertContains(root, 'window.JTH_GATEWAY_LOGIN = true;')
+        self.assertNotContains(root, 'id="compatibility-start"')
+        with CaptureQueriesContext(connection) as queries:
+            denied = self.client.get('/auth/existing/?next=%2Fapp%2F')
+        self.assertEqual(denied.status_code, 404)
+        self.assertNotIn(ctx.HEADER, denied)
+        self.assertFalse(denied.cookies)
+        self.assertFalse([q['sql'] for q in queries if 'accounts_user' in q['sql'].lower()])
+        self.assertEqual(self.state(), before)
+        self.login()
+        self.assertContains(self.client.get('/'), 'window.JTH_GATEWAY = true;')
+        self.assertEqual(self.client.get('/auth/existing/').status_code, 404)
+        self.assertNotContains(self.client.get('/app/'), '/auth/existing/')
+        self.assertContains(self.client.get('/app/'), 'Creating a tracker comes in the next step.')
+
     def setUp(self):
         cache.clear()
         self.client = Client(enforce_csrf_checks=True)

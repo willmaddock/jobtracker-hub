@@ -56,7 +56,7 @@ def main():
         from django.contrib.staticfiles.views import serve
         from django.utils import timezone
         from accounts import mfa, totp
-        from accounts.models import User, Workspace, MfaDevice, EmailCode, SignInCode
+        from accounts.models import User, Workspace, MfaDevice, EmailCode, SignInCode, MfaRecoveryCode
         from applications.models import Application
         call_command('migrate', verbosity=0)
         user = User.objects.create_user('native-demo', password='disposable-auth-password', email='synthetic@example.test')
@@ -68,13 +68,17 @@ def main():
         Application.objects.create(workspace=workspace, section='applications', company='SYNTHETIC AUTH PIPELINE', role_label='Test role')
         plain = User.objects.create_user('native-setup', password='disposable-auth-password', email='setup@example.test')
         Workspace.objects.create(owner=plain, name='PRIVATE ENROLLMENT WORKSPACE')
+        empty = User.objects.create_user('native-empty', password='disposable-auth-password')
+        history_events, history_phase = [], 'before-logout'
 
         def info(request):
             return JsonResponse({'user': user.username, 'setup_user': plain.username, 'workspace': workspace.pk,
-                                 'password': 'disposable-auth-password', 'primary_email': user.email, 'setup_email': plain.email})
+                                 'password': 'disposable-auth-password', 'primary_email': user.email,
+                                 'setup_email': plain.email, 'empty_user': empty.username})
 
         @csrf_exempt
         def control(request):
+            nonlocal history_phase
             if request.method != 'POST':
                 return HttpResponse(status=405)
             body = json.loads(request.body or '{}')
@@ -99,6 +103,8 @@ def main():
                 settings.MFA_REQUIRED = body['mfa_required']
             if type(body.get('primary_enabled')) is bool:
                 settings.EMAIL_SIGNIN_ENABLED = body['primary_enabled']
+            if body.get('history_phase') in {'before-logout', 'after-logout'}:
+                history_phase = body['history_phase']
             return HttpResponse(status=204)
 
         @csrf_exempt
@@ -106,8 +112,10 @@ def main():
             if request.method != 'POST':
                 return HttpResponse(status=405)
             body = json.loads(request.body or '{}')
-            if body.get('kind') in ('recovery', 'recovery-next'):
-                value = recovery_codes[1 if body.get('kind') == 'recovery-next' else 0]
+            if body.get('kind') in ('recovery', 'recovery-next', 'recovery-privacy'):
+                value = recovery_codes[{'recovery': 0, 'recovery-next': 1, 'recovery-privacy': 2}[body['kind']]]
+            elif body.get('kind') == 'setup-totp':
+                value = totp.totp_at(mfa._secret_of(MfaDevice.objects.get(user=plain)), time.time())
             elif body.get('kind') == 'email':
                 value = re.search(r'code is (\d{6})', mail.outbox[-1].body).group(1)
             else:
@@ -119,6 +127,10 @@ def main():
             primary = SignInCode.objects.filter(address=user.email).order_by('-pk').first()
             return JsonResponse({'mail_count': len(getattr(mail, 'outbox', [])), 'email_codes': EmailCode.objects.count(),
                                  'user_count': User.objects.count(), 'workspace_count': Workspace.objects.count(),
+                                 'setup_started': MfaDevice.objects.filter(user=plain).exists(),
+                                 'setup_enrolled': mfa.is_enrolled(plain),
+                                 'setup_recovery_count': MfaRecoveryCode.objects.filter(device__user=plain).count(),
+                                 'empty_workspaces': Workspace.objects.filter(owner=empty).count(),
                                  'primary_attempts': primary.attempts if primary else 0,
                                  'primary_used': primary.used_at is not None if primary else False,
                                  'latest_to': mail.outbox[-1].to if getattr(mail, 'outbox', []) else [],
@@ -126,9 +138,20 @@ def main():
                                  'code_attempts': latest.attempts if latest else 0,
                                  'failed_attempts': MfaDevice.objects.get(user=user).failed_attempts})
 
+        @csrf_exempt
+        def history(request):
+            if request.method == 'POST':
+                body = json.loads(request.body or '{}')
+                history_events.append({'phase': history_phase, 'persisted': body.get('persisted') is True,
+                                       'private_visible': body.get('private_visible') is True,
+                                       'path': str(body.get('path', ''))[:200],
+                                       'navigation_type': str(body.get('navigation_type', ''))[:30],
+                                       'authenticated': bool(request.user.is_authenticated)})
+            return JsonResponse({'events': history_events})
+
         global urlpatterns
         urlpatterns = [path('__fixture/info/', info), path('__fixture/control/', control), path('__fixture/code/', code),
-                       path('__fixture/stats/', stats),
+                       path('__fixture/stats/', stats), path('__fixture/history/', history),
                        path('static/<path:path>', serve), path('', include('config.urls'))]
 
         class Server(ThreadingMixIn, WSGIServer):

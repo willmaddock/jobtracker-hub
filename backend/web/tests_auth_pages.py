@@ -24,6 +24,7 @@ from . import auth_views
 ROUTES = {name: '/auth/' + name + '/' for name in ('sign-in', 'continue', 'verify', 'help', 'enrollment-required', 'recovery')}
 ROUTES['email-mfa'] = '/auth/verify/email/'
 ROUTES['email-sign-in'] = '/auth/email/'
+ROUTES['existing'] = '/auth/existing/'
 
 
 @override_settings(JTH_GATEWAY=False, MFA_REQUIRED=True, AUTH_THROTTLE_RATES={},
@@ -48,7 +49,7 @@ class AuthPageTests(TestCase):
 
     def test_named_routes_and_anonymous_navigation(self):
         targets = {'sign-in': 200, 'continue': 302, 'verify': 302, 'help': 200, 'enrollment-required': 302,
-                   'recovery': 302, 'email-mfa': 302}
+                   'recovery': 302, 'email-mfa': 302, 'existing': 200}
         for name, status in targets.items():
             url = reverse('auth:' + name)
             self.assertEqual(url, ROUTES[name])
@@ -59,7 +60,7 @@ class AuthPageTests(TestCase):
             self.assertIn('no-store', response['Cache-Control'])
             head = self.client.head(url)
             self.assertEqual((head.status_code, head.content), (status, b''))
-        self.assertEqual(self.client.get('/auth/existing/').status_code, 404)
+        self.assertContains(self.client.get('/auth/existing/'), 'Existing Django interface')
 
     def test_only_get_and_head_are_supported_without_mutations(self):
         for name in ROUTES:
@@ -111,7 +112,7 @@ class AuthPageTests(TestCase):
             self.assertEqual(response['Location'], reverse('auth:enrollment-required'))
         response = self.client.get(reverse('auth:enrollment-required'))
         self.assertContains(response, 'Open existing setup interface')
-        self.assertContains(response, 'href="/"')
+        self.assertContains(response, 'href="/auth/existing/"')
         self.assertNotContains(response, 'auth-form')
         self.assertEqual(dict(self.client.session), before)
         self.assertFalse(MfaDevice.objects.filter(user=self.plain).exists())
@@ -199,7 +200,7 @@ class AuthPageTests(TestCase):
 
     def test_auth_shell_has_no_workspace_navigation_or_unsafe_form_fallback(self):
         response = self.client.get(reverse('auth:sign-in'))
-        for fragment in ('web/shell.js', 'web/app.css', 'PRIVATE WORKSPACE', 'app-sidebar', 'password/reset', '/auth/existing/'):
+        for fragment in ('web/shell.js', 'web/app.css', 'PRIVATE WORKSPACE', 'app-sidebar', 'password/reset'):
             self.assertNotContains(response, fragment)
         for fragment in ('web/theme.js', 'web/tokens.css', 'web/auth_client.js', 'disabled', 'autocomplete="current-password"',
                          'autocomplete="username"', 'aria-pressed="false"', 'role="alert"', 'role="status"', 'require JavaScript'):
@@ -217,7 +218,7 @@ class AuthPageTests(TestCase):
         with mock.patch.object(auth_views, 'project_auth_state', side_effect=AssertionError('Gateway projection')):
             for view in (auth_views.sign_in, auth_views.continue_auth, auth_views.verify, auth_views.help_page,
                          auth_views.enrollment_required, auth_views.recovery, auth_views.email_mfa,
-                         auth_views.email_sign_in):
+                         auth_views.email_sign_in, auth_views.existing):
                 self.assertEqual(view(request).status_code, 404)
         client = Client()
         for name in ROUTES:
@@ -651,3 +652,136 @@ class PrimaryEmailPageTests(TestCase):
         self.assertNotEqual(self.client.session.session_key, before)
         self.assertEqual(self.client.get(reverse('auth:continue'))['Location'], reverse('auth:enrollment-required'))
         self.assertEqual(self.client.get(f'/app/w/{self.workspace.pk}/pipeline/').status_code, 302)
+
+
+@override_settings(JTH_GATEWAY=False, MFA_REQUIRED=True)
+class ContinuationTests(TestCase):
+    def setUp(self):
+        self.client = APIClient(enforce_csrf_checks=True)
+        self.user = User.objects.create_user('continuation-owner', password='synthetic-password')
+        self.workspace = Workspace.objects.create(owner=self.user, name='PRIVATE CONTINUATION WORKSPACE')
+        self.pipeline = reverse('web:pipeline', kwargs={'workspace_id': self.workspace.pk})
+
+    def target(self, value):
+        return auth_views.safe_return(RequestFactory().get('/auth/continue/', {'next': value}))
+
+    def verified(self):
+        self.client.force_login(self.user)
+        session = self.client.session
+        session['mfa_verified'] = True
+        session.save()
+
+    def test_allowlisted_paths_and_pipeline_reserved_query_state_are_canonical(self):
+        from urllib.parse import parse_qs, urlencode, urlsplit
+        for path in ('/app/', '/app/account/profile/', '/app/account/preferences/', self.pipeline):
+            self.assertEqual(self.target(path), path)
+        term = 'A & B + # 50% Ω'
+        raw = self.pipeline + '?' + urlencode([('q', term), ('status', 'applied'), ('status', 'drafted'),
+                                              ('sort', 'quiet'), ('view', 'kanban'), ('archived', '1'), ('selected', '17')])
+        result = self.target(raw)
+        self.assertEqual(urlsplit(result).path, self.pipeline)
+        self.assertEqual(parse_qs(urlsplit(result).query), {'q': [term], 'status': ['applied', 'drafted'],
+                         'sort': ['quiet'], 'view': ['kanban'], 'archived': ['1'], 'selected': ['17']})
+        self.assertEqual(self.target('/app/account/preferences/?workspace=7'), '/app/account/preferences/?workspace=7')
+
+    def test_unsafe_malformed_nested_or_unsupported_return_destinations_are_rejected(self):
+        cases = ['https://outside.example/app/', '//outside.example/app/', '///outside.example/app/',
+                 '/auth/continue/', '/admin/', '/api/workspaces/', '/app/sign-out/',
+                 f'/app/w/{self.workspace.pk}/applications/1/archive/', '/app/../admin/',
+                 '/app/%2e%2e/admin/', '/app/%252fadmin/', '/app/\\outside', '/app/\n', '/app/#',
+                 '/app/?next=/admin/', '/app/account/profile/?code=123456',
+                 '/app/account/profile/?workspace=0', '/app/account/profile/?workspace=9223372036854775808',
+                 self.pipeline + '?selected=bad', self.pipeline + '?archived=yes', self.pipeline + '?status=unsupported',
+                 self.pipeline + '?sort=invalid', self.pipeline + '?view=invalid', self.pipeline + '?q=a&q=b',
+                 self.pipeline + '?q=%252fadmin', self.pipeline + '?q=%0a', self.pipeline + '?q=%5c',
+                 self.pipeline + '?q=%zz', self.pipeline + '?q=%FF', self.pipeline + '?missing',
+                 self.pipeline + '?q=' + 'x' * 4096, self.pipeline + '?q=' + 'Ω' * 2000,
+                 self.pipeline + '?' + '&'.join('status=applied' for _ in range(41))]
+        for value in cases:
+            with self.subTest(value=value[:100]):
+                self.assertEqual(self.target(value), '')
+        request = RequestFactory().get('/auth/continue/', {'next': ['/app/', '/app/account/profile/']})
+        self.assertEqual(auth_views.safe_return(request), '')
+
+    def test_anonymous_links_preserve_only_validated_navigation_and_never_read_workspaces(self):
+        from urllib.parse import urlencode
+        expected = '/auth/continue/?' + urlencode({'next': self.pipeline})
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get('/auth/sign-in/', {'next': self.pipeline})
+        self.assertFalse([q['sql'] for q in queries if Workspace._meta.db_table in q['sql'].lower()])
+        self.assertEqual(response.context['auth_links']['continue_url'], expected)
+        self.assertContains(response, 'data-auth-continue="' + expected + '"')
+        self.assertNotContains(response, self.workspace.name)
+        for route in ('/auth/sign-in/', '/auth/help/', '/auth/existing/'):
+            page = self.client.get(route, {'next': 'https://outside.example/'})
+            self.assertNotContains(page, 'outside.example')
+        self.assertEqual(self.client.get('/auth/continue/', {'next': self.pipeline})['Location'],
+                         '/auth/sign-in/?' + urlencode({'next': self.pipeline}))
+
+    def test_verified_continuation_returns_to_target_but_does_not_authorize_foreign_workspace(self):
+        self.verified()
+        self.assertEqual(self.client.get('/auth/continue/', {'next': self.pipeline})['Location'], self.pipeline)
+        self.assertEqual(self.client.get('/auth/continue/', {'next': '/admin/'})['Location'], '/app/')
+        other = User.objects.create_user('foreign-return-owner')
+        foreign = Workspace.objects.create(owner=other, name='FOREIGN RETURN WORKSPACE')
+        url = reverse('web:pipeline', kwargs={'workspace_id': foreign.pk})
+        response = self.client.get('/auth/continue/', {'next': url}, follow=True)
+        self.assertEqual(response.status_code, 404)
+        self.assertNotContains(response, foreign.name, status_code=404)
+
+    @override_settings(MFA_REQUIRED=False)
+    def test_optional_existing_session_routes_without_manufacturing_verification(self):
+        for enrolled in (False, True):
+            if enrolled:
+                self.user, _, _ = make_enrolled('optional-continuation')
+            self.client.force_login(self.user)
+            before = dict(self.client.session)
+            self.assertEqual(self.client.get('/api/workspaces/').status_code, 200)
+            self.assertEqual(self.client.get('/auth/continue/', {'next': '/app/account/profile/'})['Location'],
+                             '/app/account/profile/')
+            self.assertEqual(dict(self.client.session), before)
+            self.assertNotIn('mfa_verified', self.client.session)
+
+    @override_settings(MFA_REQUIRED=False)
+    def test_any_pending_marker_blocks_optional_compatibility_without_cleanup(self):
+        self.client.force_login(self.user)
+        for marker in (None, {}, [], {'uid': self.user.pk, 'ts': time.time() - 301},
+                       {'uid': self.user.pk + 1, 'ts': time.time()}):
+            with self.subTest(marker=marker):
+                session = self.client.session
+                session['mfa_pending'] = marker
+                session['mfa_verified'] = True
+                session.save()
+                before = dict(self.client.session)
+                self.assertTrue(self.client.get('/auth/continue/')['Location'].startswith('/auth/sign-in/'))
+                self.assertEqual(dict(self.client.session), before)
+
+    def test_mandatory_enrollment_handoff_preserves_return_and_remains_read_only(self):
+        from urllib.parse import urlencode
+        self.client.force_login(self.user)
+        before = dict(self.client.session)
+        query = '?' + urlencode({'next': self.pipeline})
+        self.assertEqual(self.client.get('/auth/continue/' + query)['Location'], '/auth/enrollment-required/' + query)
+        page = self.client.get('/auth/enrollment-required/' + query)
+        self.assertContains(page, '/auth/existing/' + query)
+        self.assertNotContains(page, 'href="/"')
+        compat = self.client.get('/auth/existing/' + query)
+        self.assertContains(compat, '/auth/continue/' + query)
+        self.assertFalse(MfaDevice.objects.filter(user=self.user).exists())
+        self.assertEqual(dict(self.client.session), before)
+        self.assertEqual(self.client.get('/api/workspaces/').status_code, 403)
+
+    def test_empty_workspace_handoff_does_not_create_records(self):
+        self.workspace.delete()
+        self.verified()
+        page = self.client.get('/app/')
+        self.assertContains(page, '/auth/existing/?next=/app/')
+        self.assertContains(page, 'Open existing workspace creation')
+        self.assertFalse(Workspace.objects.filter(owner=self.user).exists())
+
+    def test_navigation_intent_is_independent_between_clients_without_session_pointer(self):
+        first = self.client.get('/auth/sign-in/', {'next': self.pipeline})
+        second = APIClient().get('/auth/sign-in/', {'next': '/app/account/preferences/'})
+        self.assertNotEqual(first.context['auth_links']['continue_url'], second.context['auth_links']['continue_url'])
+        self.assertNotIn('next', self.client.session)
+        self.assertContains(self.client.get('/'), 'window.JTH_DJANGO = true;')

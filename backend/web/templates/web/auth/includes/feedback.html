@@ -1,5 +1,5 @@
 <div id="auth-status" class="feedback status" role="status" aria-live="polite" aria-atomic="true"></div>
 <div id="auth-error" class="feedback error" role="alert" aria-atomic="true"></div>
 <p id="auth-error-meta" class="hint"></p>
-<p id="auth-recheck" hidden><a href="{% url 'auth:continue' %}">Check sign-in state before trying again</a></p>
-<noscript><p class="feedback notice">These sign-in forms require JavaScript. Enable it to continue, or read <a href="{% url 'auth:help' %}">sign-in help</a>. No credentials have been submitted.</p></noscript>
+<p id="auth-recheck" hidden><a href="{{ auth_links.continue_url }}">Check sign-in state before trying again</a></p>
+<noscript><p class="feedback notice">These sign-in forms require JavaScript. Enable it to continue, or read <a href="{{ auth_links.help }}">sign-in help</a>. No credentials have been submitted.</p></noscript>

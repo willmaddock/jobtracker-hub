@@ -15,10 +15,10 @@
   </fieldset>
   <button id="auth-cancel" class="text-button" type="button" hidden>Stop waiting</button>
 </form>
-<div class="form-bottom"><a href="{% url 'auth:help' %}">Can't use your authenticator?</a><a href="{% url 'auth:sign-in' %}">Check sign-in step</a></div>
+<div class="form-bottom"><a href="{{ auth_links.help }}">Can't use your authenticator?</a><a href="{{ auth_links.sign_in }}">Check sign-in step</a></div>
 {% if can_recovery or can_email %}<nav class="form-bottom" aria-label="Other verification methods">
-{% if can_recovery %}<a href="{% url 'auth:recovery' %}">Use a saved recovery code</a>{% endif %}
-{% if can_email %}<a href="{% url 'auth:email-mfa' %}">Use an emailed verification code</a>{% endif %}
+{% if can_recovery %}<a href="{{ auth_links.recovery }}">Use a saved recovery code</a>{% endif %}
+{% if can_email %}<a href="{{ auth_links.email_mfa }}">Use an emailed verification code</a>{% endif %}
 </nav>{% endif %}
 <p class="fineprint">Leaving this page does not cancel verification. If a request is interrupted, check its state before submitting again.</p>
 {% endblock %}
