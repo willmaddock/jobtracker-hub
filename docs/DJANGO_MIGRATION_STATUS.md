@@ -1,5 +1,103 @@
 # Django migration: current status
 
+## SEC-HIST-01A — ordinary native document privacy and private API cache policy — 2026-11-19
+
+Implemented, uncommitted and awaiting review on `feature/django-templates-uiux` from
+`17373324104460aa1a784827a2b073e86a601e9c`. All earlier UI/AUTH/security checkpoints remain
+committed ancestors. Django templates remain the hosted-product direction; React/FastAPI
+remains the functional reference and fallback. AUTH-02.4B remains blocked: this is only 01A,
+not complete SEC-HIST-01 remediation or root-cutover approval.
+
+Ordinary-only `PrivateHistoryMiddleware` protects `/app`, `/admin` and private `/api/`
+responses. Public health/options, auth guidance, root entry and static assets are excluded.
+Responses that lacked storage prohibition receive Django's conservative private/no-store/
+no-cache/max-age=0/must-revalidate policy; established exact no-store contracts are preserved.
+Pragma: no-cache is added; Vary, response bodies, JSON serialization and status codes remain
+intact. No client header/query/request field can opt out. Gateway configuration does not
+install this middleware or the ordinary admin/DRF overrides.
+
+Native shell, admin base-site and DRF API templates load a small guard before private content.
+Critical nonce-compatible CSS conceals body content by default, including body-level dialogs
+and portals, leaving only generic guidance. External CSS has an initialization sentinel; an
+unavailable script or stylesheet keeps content concealed. Existing CSP policies are unchanged.
+Admin extends the upstream base-site template; browsable HTML retains its existing renderer,
+forms, CSRF and response representation. Private pages now require JavaScript to display.
+
+Fresh server-rendered documents can display after safe initialization. On hidden visibility,
+pagehide or invalidation, the document is concealed and made inert; it can never be revealed
+again from that JavaScript instance. Persisted restoration/refocus makes a same-origin,
+no-store GET of the actual current document URL, preserving query state. Only a successful
+non-redirected HTML response for that URL with the same server-reported actor can trigger a
+fresh document navigation. The old DOM stays concealed even on success. The actor comparison
+is rejection-only metadata, not a credential or access grant; existing view/MFA/ownership
+checks authorize every GET. No generic /me success is used to redisplay a cached document.
+
+Visible responsive tabs perform a single-flight current-document GET every 15 seconds, with
+a five-second request timeout: nominal detection is within 20 seconds, not instantaneous
+remote revocation. Browser suspension/throttling can extend wall-clock latency. Invalid,
+expired, mismatched, rejected, timed-out or unreachable responses fail closed. Cross-tab
+session-change messages only invalidate. Native/admin logout forms announce invalidation
+while preserving the original browser POST and CSRF fields; no POST or authentication is
+replayed. Stale completions cannot reveal/navigate, and terminal failures stop further checks.
+
+Tests were added before production changes. The baseline Django run failed on missing privacy
+headers/default concealment; the baseline browser failed on private Pipeline visibility after
+Back. The guard unit test initially failed because its module did not yet exist. The initial
+empty-workspace test fixture also required removal of its own protected child before deletion.
+Existing security assertions were not weakened. A full-suite run identified 95 subtest
+assertion failures from changing an evidence API's exact Cache-Control: no-store contract; preserving
+that already protective header corrected the implementation without editing those tests.
+
+Fresh verification uses disposable SQLite databases/media, synthetic users, in-memory email
+and temporary Chromium profiles, without real tracker data or SMTP. Current verification:
+
+- Focused privacy/evidence Django regressions: **23 passed**, no skips.
+- Complete ordinary Django: **1,711 run, 1,698 passed, 13 PostgreSQL-only skips**.
+- Complete gateway Django: **122 run, 120 passed, two PostgreSQL-only skips**.
+- Frontend JavaScript: **199 passed**, including **11 focused guard tests**.
+- Native authentication Chromium: **197 assertions passed**; four previous exposure-only
+  screenshot assertions no longer run because the private restoration is absent.
+- Existing template Chromium: **145 passed**. Foreground activation/readiness is now explicit
+  before private-tab checks/screenshots; the old no-JavaScript disclosure expectation is
+  replaced by the expressly approved fail-closed privacy expectation.
+- Existing gateway Chromium security: **83 passed**.
+- Dedicated privacy Chromium: **77 passed**; **19 restoration sequences**, **63 actual
+  screencast frames plus 19 final compositor images**, with **zero private-canary pixels**.
+- Repository-wide Ruff and combined tracked/new-file whitespace/inventory checks: **passed**.
+
+The privacy matrix covers List/Kanban, no-workspace, Profile/Preferences, admin, browsable
+workspace/application HTML, repeated traversal, expiry/revocation, account switching, actual
+delayed/401/403/503 GET responses, active-check timeout, offline restoration, two-tab native
+logout, query preservation and JS/CSS/no-JavaScript failures on all three HTML families.
+Screencast/compositor samples use a synthetic private pixel canary outside the main container;
+critical restorations require actual screencast frames, not eventual DOM cleanup alone.
+Normal production-policy history traversals reloaded without BFCache in this Chrome run.
+A separately labeled test-only fixture removes cache headers on a synthetic native document
+to exercise actual BFCache independently: BackForwardCacheRestore is recorded and the old
+private display remains concealed after server revocation. Production has no such opt-out.
+Screenshot landing pages contain no fixture login details, and no usable auth codes are captured.
+
+Direct browser JSON keeps its JSON payload/status and receives private cache policy. The sampled
+post-logout Back reloaded without private data; no universal first-frame guarantee is claimed
+because browser-rendered JSON cannot execute the HTML guard. A top-level JSON delivery policy
+remains a separate decision. Ordinary legacy root/compatibility security, enrollment keys and
+recovery-code displays are NOT protected by 01A; SEC-HIST-01B remains necessary. Gateway-native
+privacy correction remains separately scoped. Existing gateway React/document guards are intact.
+
+Fresh navigation on returning to a private tab resets transient UI and can discard unsaved
+admin inputs; no mutations are replayed. POST-only browsable result URLs can fail closed when
+their read-only GET cannot be revalidated. Previously open pre-fix documents do not acquire
+the new guard automatically. Safari, Firefox, physical assistive technology, actual 200% zoom,
+PostgreSQL concurrency, real SMTP/shared-cache throttling, physical WebAuthn and deployment
+remain unverified. Legacy pytest was not rerun. No production rollout or old-tab cleanup occurred.
+
+Exactly the 13 approved paths change: seven existing files and six new files. Ordinary/gateway
+root bindings, LOGIN_URL, authentication APIs/middleware/policies, gateway production/protocols,
+SEC-AUTH-01/02, SEC-PROV-01, Pipeline business/query rules, models/migrations, dependencies,
+CI and DOCX defenses remain unchanged. The four unrelated Hugo XML files remain untouched;
+protected refs and HEAD are preserved. No staging, commit, push, merge, rebase, branch switch,
+01B/gateway-native remediation, AUTH-02.4B or separate tracker-context safeguard is included.
+
 ## AUTH-02.4A — ordinary compatibility and safe continuation — 2026-11-19
 
 Implemented, uncommitted and awaiting review on `feature/django-templates-uiux` from

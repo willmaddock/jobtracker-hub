@@ -363,6 +363,11 @@ JTH_GATEWAY = _env_flag("JTH_GATEWAY")
 if JTH_GATEWAY:
     # Explicit POST-field adapters; ordinary deployments use Django's originals.
     TEMPLATES[0]['DIRS'] = [BASE_DIR / 'gateway' / 'templates']
+else:
+    # Ordinary private HTML overrides precede upstream admin/DRF templates.
+    TEMPLATES[0]['DIRS'] = [BASE_DIR / 'web' / 'templates']
+    MIDDLEWARE.insert(MIDDLEWARE.index('accounts.middleware.MfaEnforcementMiddleware'),
+                      'web.private_history.PrivateHistoryMiddleware')
 JTH_DATA_DIR = Path(os.environ.get("JTH_DATA_DIR") or (BASE_DIR.parent / "jth-data"))
 JTH_APP_SOURCE = BASE_DIR.parent / "_app"
 JTH_IDLE_MINUTES = int(os.environ.get("JTH_IDLE_MINUTES", "30"))

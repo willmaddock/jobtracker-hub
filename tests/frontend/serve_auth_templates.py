@@ -10,6 +10,7 @@ from socketserver import ThreadingMixIn
 import sys
 import tempfile
 import time
+import threading
 from wsgiref.simple_server import WSGIServer, WSGIRequestHandler, make_server
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,12 +70,29 @@ def main():
         plain = User.objects.create_user('native-setup', password='disposable-auth-password', email='setup@example.test')
         Workspace.objects.create(owner=plain, name='PRIVATE ENROLLMENT WORKSPACE')
         empty = User.objects.create_user('native-empty', password='disposable-auth-password')
+        privacy_users, privacy_workspaces = {}, {}
+        for label in ('a', 'b', 'empty'):
+            actor = User.objects.create_user('privacy-' + label, password='disposable-auth-password',
+                                            email='privacy-' + label + '@example.test',
+                                            first_name='PRIVATE PRIVACY ' + label.upper(),
+                                            is_staff=True, is_superuser=True)
+            privacy_users[label] = actor.username
+            if label != 'empty':
+                space = Workspace.objects.create(owner=actor, name='PRIVATE PRIVACY ' + label.upper())
+                privacy_workspaces[label] = space.pk
+                Application.objects.create(workspace=space, section='applications',
+                                           company='PRIVATE PRIVACY ' + label.upper(), role_label='Synthetic private role')
+        privacy_fault, privacy_requests = {}, []
+        privacy_lifecycle = {'strip': False}
+        privacy_release = threading.Event()
+        privacy_release.set()
         history_events, history_phase = [], 'before-logout'
 
         def info(request):
             return JsonResponse({'user': user.username, 'setup_user': plain.username, 'workspace': workspace.pk,
                                  'password': 'disposable-auth-password', 'primary_email': user.email,
-                                 'setup_email': plain.email, 'empty_user': empty.username})
+                                 'setup_email': plain.email, 'empty_user': empty.username,
+                                 'privacy_users': privacy_users, 'privacy_workspaces': privacy_workspaces})
 
         @csrf_exempt
         def control(request):
@@ -82,6 +100,23 @@ def main():
             if request.method != 'POST':
                 return HttpResponse(status=405)
             body = json.loads(request.body or '{}')
+            if 'privacy_fault' in body:
+                privacy_fault.clear()
+                privacy_fault.update(body['privacy_fault'])
+                privacy_requests.clear()
+                if privacy_fault.get('mode') == 'slow':
+                    privacy_release.clear()
+                else:
+                    privacy_release.set()
+            if 'privacy_lifecycle' in body:
+                privacy_lifecycle['strip'] = body['privacy_lifecycle'] is True
+            if body.get('privacy_expire') or body.get('privacy_revoke'):
+                from django.contrib.sessions.models import Session
+                sessions = Session.objects.filter(session_key=request.session.session_key)
+                if body.get('privacy_expire'):
+                    sessions.update(expire_date=timezone.now() - timedelta(seconds=1))
+                else:
+                    sessions.delete()
             if body.get('reset_auth'):
                 from django.contrib.auth import logout
                 logout(request)  # Disposable fixture reset; ordinary pending logout is not a supported API action.
@@ -151,7 +186,9 @@ def main():
 
         global urlpatterns
         urlpatterns = [path('__fixture/info/', info), path('__fixture/control/', control), path('__fixture/code/', code),
+                       path('__fixture/public/', lambda request: HttpResponse('<!doctype html><title>Public fixture</title><main>Public privacy-test landing</main>')),
                        path('__fixture/stats/', stats), path('__fixture/history/', history),
+                       path('__fixture/privacylog/', lambda request: JsonResponse({'requests': privacy_requests})),
                        path('static/<path:path>', serve), path('', include('config.urls'))]
 
         class Server(ThreadingMixIn, WSGIServer):
@@ -159,7 +196,27 @@ def main():
         class Quiet(WSGIRequestHandler):
             def log_message(self, *_):
                 pass
-        with make_server('127.0.0.1', args.port, get_wsgi_application(), server_class=Server, handler_class=Quiet) as server:
+        application = get_wsgi_application()
+        def diagnostic_application(environ, start_response):
+            if environ['PATH_INFO'] == privacy_fault.get('path') and environ['REQUEST_METHOD'] == 'GET':
+                mode = privacy_fault.get('mode')
+                privacy_requests.append({'path': environ['PATH_INFO'], 'mode': mode, 'method': 'GET'})
+                if mode == 'slow':
+                    privacy_release.wait(12)
+                    start_response('503 Synthetic delayed failure', [('Content-Type', 'text/html'), ('Cache-Control', 'no-store')])
+                    return [b'<html><body>Private page unavailable after delayed authorization.</body></html>']
+                elif mode in ('401', '403', '503'):
+                    start_response(mode + ' Synthetic diagnostic fault', [('Content-Type', 'text/html'), ('Cache-Control', 'no-store')])
+                    return [b'<html><body>Private page unavailable.</body></html>']
+            def lifecycle_response(status, headers, exc_info=None):
+                # Test-only browser-mechanism isolation: permit real BFCache
+                # while independently testing the concealment guard. Production
+                # has no opt-out or equivalent request field.
+                if privacy_lifecycle['strip'] and environ['PATH_INFO'].startswith('/app/'):
+                    headers = [(key, value) for key, value in headers if key.lower() not in {'cache-control', 'pragma', 'expires'}]
+                return start_response(status, headers, exc_info)
+            return application(environ, lifecycle_response)
+        with make_server('127.0.0.1', args.port, diagnostic_application, server_class=Server, handler_class=Quiet) as server:
             print('READY ' + json.dumps({'origin': 'http://127.0.0.1:' + str(server.server_port)}), flush=True)
             server.serve_forever()
 

@@ -1,0 +1,5 @@
+/* The critical inline rule is the fail-closed fallback if this asset fails. */
+:root { --jth-private-history-css: ready; }
+#private-history-status { font: 16px/1.5 system-ui,sans-serif; padding: 2rem; color: #172b4d; background: #fff; }
+html:not([data-private-ready]) body > :not(#private-history-status) { display: none !important; }
+html[data-private-ready] #private-history-status { display: none !important; }

@@ -4,6 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}JobTracker Hub{% endblock %}</title>
+  {% if request.private_history_actor %}
+  <style {% csp_nonce_attr %}>html:not([data-private-ready]) body>:not(#private-history-status){display:none!important}</style>
+  <link rel="stylesheet" href="{% static 'web/private_history.css' %}" {% csp_nonce_attr %}>
+  <script src="{% static 'web/private_history.js' %}" data-private-actor="{{ request.private_history_actor }}" {% csp_nonce_attr %}></script>
+  {% endif %}
   <script src="{% static 'web/theme.js' %}"></script>
   <link rel="stylesheet" href="{% static 'web/tokens.css' %}">
   <link rel="stylesheet" href="{% static 'web/app.css' %}">
@@ -22,5 +27,6 @@
     </main>
   </div>
 </div>
+{% if request.private_history_actor %}<div id="private-history-status" role="status">This private page is concealed until JavaScript can safely display it. Enable JavaScript and reload to check your session.</div>{% endif %}
 </body>
 </html>

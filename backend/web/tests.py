@@ -13,6 +13,79 @@ from applications.models import Application, Override
 from .query_state import PipelineQuery
 
 
+@override_settings(JTH_GATEWAY=False, MFA_REQUIRED=False)
+class PrivateHistoryTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user('privacy-owner', password='synthetic-password', is_staff=True,
+                                             is_superuser=True)
+        self.workspace = Workspace.objects.create(owner=self.user, name='PRIVATE HISTORY WORKSPACE')
+        Application.objects.create(workspace=self.workspace, section='applications', company='PRIVATE HISTORY COMPANY')
+        self.client.force_login(self.user)
+
+    def test_private_html_and_json_have_conservative_cache_policy_without_payload_changes(self):
+        for path in ('/app/', f'/app/w/{self.workspace.pk}/pipeline/', '/app/account/profile/',
+                     '/app/account/preferences/', '/admin/accounts/user/', '/api/workspaces/',
+                     f'/api/workspaces/{self.workspace.pk}/applications/'):
+            for accept in ('text/html', 'application/json') if path.startswith('/api/') else ('text/html',):
+                with self.subTest(path=path, accept=accept):
+                    response = self.client.get(path, HTTP_ACCEPT=accept, follow=True)
+                    self.assertEqual(response.status_code, 200)
+                    for directive in ('private', 'no-store', 'no-cache', 'max-age=0', 'must-revalidate'):
+                        self.assertIn(directive, response.get('Cache-Control', ''))
+                    self.assertEqual(response['Pragma'], 'no-cache')
+                    self.assertIn('Cookie', response.get('Vary', ''))
+                    if path.startswith('/api/'):
+                        self.assertIn('Accept', response['Vary'])
+                        if accept == 'application/json':
+                            self.assertIsInstance(response.json(), list)
+                            self.assertNotIn('X-JTH-Private-Actor', response)
+
+    def test_default_concealment_and_early_guard_cover_native_admin_and_browsable_html(self):
+        for path in (f'/app/w/{self.workspace.pk}/pipeline/', '/admin/accounts/user/', '/api/workspaces/'):
+            response = self.client.get(path, HTTP_ACCEPT='text/html')
+            html = response.content.decode()
+            self.assertIn('id="private-history-status"', html)
+            self.assertIn('private_history.js', html)
+            self.assertIn('private_history.css', html)
+            self.assertIn('display:none!important', html)
+            self.assertLess(html.index('private_history.js'), html.index('</head>'))
+            self.assertEqual(response['X-JTH-Private-Actor'], str(self.user.pk))
+
+    def test_clients_cannot_opt_out_and_status_and_ownership_contracts_remain(self):
+        response = self.client.get('/api/workspaces/?private_history=off', HTTP_X_JTH_PRIVATE='off')
+        self.assertIn('no-store', response['Cache-Control'])
+        response = self.client.get('/app/account/profile/?private_history=off', HTTP_X_JTH_PRIVATE_ACTOR='999')
+        self.assertEqual(response['X-JTH-Private-Actor'], str(self.user.pk))
+        other = User.objects.create_user('privacy-other')
+        foreign = Workspace.objects.create(owner=other, name='FOREIGN PRIVATE')
+        self.assertEqual(self.client.get(f'/app/w/{foreign.pk}/pipeline/').status_code, 404)
+        self.client.logout()
+        self.assertEqual(self.client.get('/api/workspaces/').status_code, 401)
+
+    def test_public_auth_static_and_gateway_are_not_given_native_document_handling(self):
+        for path in ('/', '/auth/help/', '/api/health', '/api/auth/options', '/favicon.svg'):
+            response = self.client.get(path)
+            self.assertNotIn('X-JTH-Private-Actor', response)
+            if not response.streaming:
+                self.assertNotIn(b'private_history.js', response.content)
+        from .private_history import PrivateHistoryMiddleware
+        from django.http import HttpResponse
+        from django.test import RequestFactory
+        request = RequestFactory().get('/app/')
+        request.user = self.user
+        with override_settings(JTH_GATEWAY=True):
+            response = PrivateHistoryMiddleware(lambda req: HttpResponse('gateway document'))(request)
+        self.assertEqual(response.content, b'gateway document')
+        self.assertNotIn('Cache-Control', response)
+
+    def test_empty_home_also_has_private_policy(self):
+        Application.objects.filter(workspace=self.workspace).delete()
+        self.workspace.delete()
+        response = self.client.get('/app/')
+        self.assertContains(response, 'No tracker yet')
+        self.assertIn('no-store', response['Cache-Control'])
+
+
 class FormFields(HTMLParser):
     """Read the actual successful controls without relying on HTML formatting."""
     def __init__(self, html, form_class=None, form_label=None):

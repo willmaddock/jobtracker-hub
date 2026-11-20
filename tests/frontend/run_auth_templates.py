@@ -20,10 +20,228 @@ from run_template_uiux import CDP
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def privacy_matrix(chrome_path):
+    """Actual navigation + rendered-frame regressions; all fixtures are disposable."""
+    import struct
+    import zlib
+    artifacts = Path(tempfile.mkdtemp(prefix='jth-private-history-'))
+    print('PRIVACY_ARTIFACTS ' + str(artifacts), flush=True)
+    results, processes, handles, tabs = [], [], [], []
+    hook = r'''(()=>{
+      const interval=window.setInterval;window.setInterval=(fn,ms,...args)=>{if(ms===15000)window.__privacyPoll=fn;return interval(fn,ms,...args);};
+      window.__privacyDocument=String(Math.random());window.__privacyEvents=[];
+      const visible=()=>{const e=document.getElementById('privacy-pixel-canary');return !!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility==='visible';};
+      window.__privatePixels=visible;
+      addEventListener('pageshow',e=>{window.__privacyEvents.push({event:'pageshow',persisted:e.persisted,private:visible()});});
+      addEventListener('pagehide',e=>{queueMicrotask(()=>window.__privacyEvents.push({event:'pagehide',persisted:e.persisted,private:visible()}));});
+      const install=()=>{if(!document.body||document.getElementById('privacy-pixel-canary'))return;
+        if(!/PRIVATE PRIVACY|SYNTHETIC AUTH PIPELINE/.test(document.body.textContent))return;
+        const e=document.createElement('div');e.id='privacy-pixel-canary';e.textContent='SYNTHETIC PRIVATE PIXEL';
+        e.style.cssText='position:fixed;left:300px;top:100px;width:120px;height:60px;background:rgb(255,0,255);color:black;z-index:2147483647';document.body.append(e);};
+      addEventListener('DOMContentLoaded',()=>{install();new MutationObserver(install).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['data-private-ready']});});
+    })()'''
+    def png_private(data):
+        raw = base64.b64decode(data)
+        pos, compressed = 8, bytearray()
+        while pos < len(raw):
+            length = struct.unpack('!I', raw[pos:pos+4])[0]
+            kind, chunk = raw[pos+4:pos+8], raw[pos+8:pos+8+length]
+            if kind == b'IHDR':
+                width, height, depth, color, _, _, interlace = struct.unpack('!IIBBBBB', chunk)
+                assert depth == 8 and color in (2, 6) and interlace == 0
+            elif kind == b'IDAT':
+                compressed.extend(chunk)
+            pos += length + 12
+        pixels = zlib.decompress(compressed)
+        bpp, offset, count = (3 if color == 2 else 4), 0, 0
+        stride = width * bpp
+        previous = bytearray(stride)
+        for _ in range(height):
+            filter_kind = pixels[offset]
+            row = bytearray(pixels[offset+1:offset+1+stride]);offset += stride + 1
+            for x in range(stride):
+                a, b = row[x-bpp] if x >= bpp else 0, previous[x]
+                c = previous[x-bpp] if x >= bpp else 0
+                if filter_kind == 1: row[x] = (row[x] + a) & 255
+                elif filter_kind == 2: row[x] = (row[x] + b) & 255
+                elif filter_kind == 3: row[x] = (row[x] + (a+b)//2) & 255
+                elif filter_kind == 4:
+                    p = a+b-c;distances = (abs(p-a), abs(p-b), abs(p-c))
+                    row[x] = (row[x] + (a if distances[0] <= min(distances[1:]) else b if distances[1] <= distances[2] else c)) & 255
+                elif filter_kind != 0: raise AssertionError('Unexpected PNG filter')
+            count += sum(row[x] > 245 and row[x+1] < 10 and row[x+2] > 245 for x in range(0,stride,bpp))
+            previous = row
+        return count
+    def check(name, condition):
+        results.append({'name': name, 'passed': bool(condition)})
+        print(('PASS ' if condition else 'FAIL ') + name, flush=True)
+        (artifacts/'results.json').write_text(json.dumps(results, indent=2))
+        if not condition: raise AssertionError(name)
+    def launch(command, name):
+        handle = open(artifacts/(name+'.log'),'wb');handles.append(handle)
+        process = subprocess.Popen(command,cwd=ROOT,env={'PATH':os.environ.get('PATH','/usr/bin:/bin'),'PYTHONDONTWRITEBYTECODE':'1'},stdout=handle,stderr=handle)
+        processes.append(process);return process
+    try:
+        server = launch([sys.executable,'-B',str(ROOT/'tests/frontend/serve_auth_templates.py')],'fixture')
+        for _ in range(600):
+            lines = (artifacts/'fixture.log').read_text().splitlines()
+            ready = next((line[6:] for line in lines if line.startswith('READY ')),None)
+            if ready: break
+            if server.poll() is not None: raise RuntimeError('Privacy fixture failed')
+            time.sleep(.05)
+        origin = json.loads(ready)['origin']
+        info = json.load(urllib.request.urlopen(origin+'/__fixture/info/'))
+        with tempfile.TemporaryDirectory(prefix='jth-private-profile-') as profile:
+            chrome = launch([chrome_path,'--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],'chrome')
+            portfile = Path(profile)/'DevToolsActivePort'
+            for _ in range(400):
+                if portfile.exists(): break
+                time.sleep(.05)
+            port = int(portfile.read_text().splitlines()[0])
+            def tab():
+                target = json.load(urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/json/new?about:blank',method='PUT')))
+                b = CDP(target['webSocketDebuggerUrl']);tabs.append(b)
+                b.command('Page.enable');b.command('Runtime.enable');b.command('Network.enable')
+                b.command('Page.addScriptToEvaluateOnNewDocument',{'source':hook})
+                b.command('Emulation.setDeviceMetricsOverride',{'width':900,'height':650,'deviceScaleFactor':1,'mobile':False})
+                b.navigate(origin+'/__fixture/public/');return b
+            browser, control_tab = tab(), tab()
+            def control(data):
+                return control_tab.evaluate("fetch('/__fixture/control/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify("+json.dumps(data)+")}).then(r=>r.status)")
+            def login(label='a'):
+                control({'mfa_required':False,'privacy_fault':{}})
+                status = control_tab.evaluate("(async()=>{const c=await(await fetch('/api/auth/csrf')).json();return (await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':c.csrfToken},body:JSON.stringify({username:"+json.dumps(info['privacy_users'][label])+",password:"+json.dumps(info['password'])+"})})).status})()")
+                assert status == 200
+            def logout():
+                return control_tab.evaluate("(async()=>{const c=await(await fetch('/api/auth/csrf')).json();return (await fetch('/api/auth/logout',{method:'POST',headers:{'X-CSRFToken':c.csrfToken}})).status})()")
+            def load(path):
+                browser.navigate(origin+path)
+                browser.wait("!!document.getElementById('privacy-pixel-canary')")
+                browser.wait("!document.querySelector('script[data-private-actor]')||document.documentElement.hasAttribute('data-private-ready')")
+            def start_frames():
+                browser.frames.clear();browser.capture_frames=True
+                browser.command('Page.startScreencast',{'format':'png','everyNthFrame':1,'maxWidth':900,'maxHeight':650})
+            def end_frames(name):
+                # A traversal between identical public displays need not paint a
+                # new screencast frame. Also inspect the actual final compositor image.
+                browser.frames.append(browser.command('Page.captureScreenshot',{'format':'png'}))
+                browser.command('Page.stopScreencast');browser.capture_frames=False
+                samples=[]
+                for i,frame in enumerate(browser.frames):
+                    count=png_private(frame['data']);samples.append({'frame':i,'private_pixels':count,'source':'screencast' if 'metadata' in frame else 'captureScreenshot'})
+                    if i<3 or count: (artifacts/(name+'-'+str(i)+'.png')).write_bytes(base64.b64decode(frame['data']))
+                (artifacts/(name+'-frames.json')).write_text(json.dumps(samples,indent=2))
+                check(name+' recorded rendered frames', bool(samples) and
+                      (name=='repeat-forward' or any('metadata' in frame for frame in browser.frames)))
+                check(name+' has no private pixels in any captured frame', all(row['private_pixels']==0 for row in samples))
+            workspace = info['privacy_workspaces']['a']
+            pipeline = f'/app/w/{workspace}/pipeline/'
+            paths=[('pipeline',pipeline,'a'),('kanban',pipeline+'?view=kanban','a'),('empty','/app/','empty'),('profile','/app/account/profile/','a'),('preferences','/app/account/preferences/','a'),('admin','/admin/accounts/user/','a'),('browsable-workspaces','/api/workspaces/','a'),('browsable-applications',f'/api/workspaces/{workspace}/applications/','a')]
+            for name,path,label in paths:
+                login(label);load(path)
+                if name=='admin': browser.evaluate("document.getElementById('logout-form').requestSubmit()")
+                elif name.startswith('browsable'): logout();browser.navigate(origin+'/__fixture/public/')
+                else: browser.click('#account-trigger');browser.click('.sign-out')
+                browser.wait("!location.pathname.startsWith('/app/')")
+                start_frames();browser.evaluate('history.back()');time.sleep(.35)
+                check(name+' restoration conceals private canary immediately',not browser.evaluate('window.__privatePixels?.()'))
+                end_frames(name)
+                if name=='pipeline':
+                    for direction in ('forward','back'):
+                        start_frames();browser.evaluate('history.'+direction+'()');time.sleep(.25);end_frames('repeat-'+direction)
+                browser.navigate(origin+'/__fixture/public/')
+            # Real server revocation/expiry, preserving cookies, can exercise actual BFCache.
+            for transition in ('privacy_revoke','privacy_expire','account-switch'):
+                login();load(pipeline);browser.navigate(origin+'/__fixture/public/')
+                if transition=='account-switch': logout();login('b')
+                else: control({transition:True})
+                start_frames();browser.evaluate('history.back()');time.sleep(.35)
+                check(transition+' does not show the previous private document',not browser.evaluate('window.__privatePixels?.()'))
+                end_frames(transition);browser.navigate(origin+'/__fixture/public/')
+            # Isolate lifecycle protection from Chrome's no-store eviction
+            # heuristics using a test-only response shim, never a production opt-out.
+            login();control({'privacy_lifecycle':True});load(pipeline)
+            browser.navigate(origin+'/__fixture/public/');control({'privacy_revoke':True})
+            browser.history_events.clear();start_frames();browser.evaluate('history.back()');time.sleep(.3)
+            browser.evaluate('document.readyState')
+            (artifacts/'bfcache-lifecycle-events.json').write_text(json.dumps(browser.history_events,indent=2))
+            check('lifecycle-only fixture exercised actual BFCache restoration',any(row['event']=='Page.frameNavigated' and row['data'].get('type')=='BackForwardCacheRestore' for row in browser.history_events))
+            end_frames('actual-bfcache-revocation')
+            check('actual BFCache revocation never reveals the old document',not browser.evaluate('window.__privatePixels?.()'))
+            control({'privacy_lifecycle':False});browser.navigate(origin+'/__fixture/public/')
+            # Actual fault responses must be consumed by the document check.
+            for mode in ('slow','401','403','503'):
+                login();load(pipeline);browser.navigate(origin+'/__fixture/public/')
+                control({'privacy_fault':{'path':pipeline,'mode':mode}})
+                start_frames();browser.evaluate('history.back()')
+                control_tab.wait("fetch('/__fixture/privacylog/').then(r=>r.json()).then(x=>x.requests.length>0)")
+                check(mode+' is an actual consumed GET fault',True)
+                if mode=='slow': time.sleep(.4)
+                check(mode+' keeps private pixels concealed',not browser.evaluate('window.__privatePixels?.()'))
+                end_frames('fault-'+mode)
+                control({'privacy_fault':{}});browser.navigate(origin+'/__fixture/public/')
+            login();load(pipeline);control({'privacy_fault':{'path':pipeline,'mode':'slow'}})
+            browser.evaluate('window.__privacyPoll()')
+            browser.wait("document.getElementById('private-history-status')?.textContent.includes('could not')")
+            check('actual active-check timeout fails closed',not browser.evaluate('window.__privatePixels?.()'))
+            control({'privacy_fault':{}});browser.navigate(origin+'/__fixture/public/')
+            login();load(pipeline);browser.navigate(origin+'/__fixture/public/')
+            browser.command('Network.emulateNetworkConditions',{'offline':True,'latency':0,'downloadThroughput':0,'uploadThroughput':0})
+            start_frames();browser.evaluate('history.back()');time.sleep(.35);end_frames('offline')
+            check('offline restoration remains private',not browser.evaluate('window.__privatePixels?.()'))
+            browser.command('Network.emulateNetworkConditions',{'offline':False,'latency':0,'downloadThroughput':-1,'uploadThroughput':-1})
+            browser.navigate(origin+'/__fixture/public/');login();load(pipeline)
+            # Native form logout broadcasts invalidation while preserving real POST/CSRF.
+            second=tab();second.navigate(origin+pipeline);second.wait("!!document.getElementById('privacy-pixel-canary')")
+            browser.command('Page.bringToFront');browser.wait("document.documentElement.hasAttribute('data-private-ready')")
+            browser.click('#account-trigger');browser.click('.sign-out');browser.wait("location.pathname==='/'")
+            check('cross-tab case completed real server logout',control_tab.evaluate("fetch('/api/auth/me').then(r=>r.status)")==401)
+            second.command('Page.bringToFront');time.sleep(.3)
+            check('cross-tab native logout conceals the other private tab',not second.evaluate('window.__privatePixels?.()'))
+            # Cache-policy-only boundary for direct JSON: retain payload/status and report history.
+            login();browser.navigate(origin+'/api/workspaces/?format=json')
+            headers=browser.evaluate("fetch(location.href).then(r=>({status:r.status,cache:r.headers.get('Cache-Control'),type:r.headers.get('Content-Type')}))")
+            check('direct JSON keeps JSON/200 and private no-store policy',headers['status']==200 and 'application/json' in headers['type'] and 'no-store' in (headers['cache']or''))
+            browser.navigate(origin+'/__fixture/public/');logout();browser.evaluate('history.back()');time.sleep(.3)
+            residual=browser.evaluate("({private:!!window.__privatePixels?.(),events:window.__privacyEvents||[]})")
+            (artifacts/'direct-json-residual.json').write_text(json.dumps(residual,indent=2))
+            # Legitimate navigation keeps original query bytes and obtains a new document.
+            browser.navigate(origin+'/__fixture/public/');login()
+            target=pipeline+'?q=PRIVATE&status=unknown&status=drafted&view=kanban&sort=company&archived=1'
+            load(target);old=browser.evaluate('window.__privacyDocument');browser.navigate(origin+'/__fixture/public/');browser.evaluate('history.back()')
+            browser.wait('window.__privacyDocument!=='+json.dumps(old)+"&&!!window.__privatePixels?.()")
+            check('authorized Back uses a fresh document and preserves query state',browser.evaluate('location.pathname+location.search')==target)
+            # Initialization failures must not expose server-rendered private data.
+            for surface,path in [('native',pipeline),('admin','/admin/accounts/user/'),('browsable','/api/workspaces/')]:
+                for suffix in ('private_history.js','private_history.css'):
+                    browser.navigate(origin+'/__fixture/public/');browser.command('Network.setBlockedURLs',{'urls':['*'+suffix+'*']});browser.navigate(origin+path);time.sleep(.2)
+                    check(surface+' '+suffix+' failure leaves private content concealed',not browser.evaluate('window.__privatePixels?.()'))
+                    browser.command('Network.setBlockedURLs',{'urls':[]})
+                browser.command('Emulation.setScriptExecutionDisabled',{'value':True});browser.navigate(origin+path)
+                data=browser.command('Page.captureScreenshot',{'format':'png'})['data']
+                (artifacts/(surface+'-no-javascript.png')).write_bytes(base64.b64decode(data))
+                check(surface+' no JavaScript conceals actual private body content',browser.evaluate("[...document.body.children].filter(e=>e.id!=='private-history-status').every(e=>getComputedStyle(e).display==='none')"))
+                check(surface+' no JavaScript leaves no private marker pixels',png_private(data)==0)
+                browser.command('Emulation.setScriptExecutionDisabled',{'value':False})
+            print('PRIVACY_TOTAL '+str(len(results)),flush=True)
+            for b in tabs:b.sock.close()
+            chrome.terminate();chrome.wait(timeout=8)
+    finally:
+        for process in reversed(processes):
+            if process.poll() is None:
+                process.terminate()
+                try: process.wait(timeout=8)
+                except subprocess.TimeoutExpired: process.kill();process.wait()
+        for handle in handles: handle.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--chrome', default='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
+    parser.add_argument('--privacy-only', action='store_true')
     args = parser.parse_args()
+    if args.privacy_only:
+        return privacy_matrix(args.chrome)
     artifacts = Path(tempfile.mkdtemp(prefix='jth-auth021-browser-'))
     print('ARTIFACTS ' + str(artifacts), flush=True)
     processes, handles, browsers, results = [], [], [], []
@@ -45,6 +263,8 @@ def main():
         handles.clear()
 
     def check(name, expression, browser):
+        browser.command('Page.bringToFront')
+        browser.wait("!document.querySelector('script[data-private-actor]') || document.documentElement.hasAttribute('data-private-ready')")
         passed = bool(browser.evaluate(expression))
         results.append({'name': name, 'passed': passed})
         print(('PASS ' if passed else 'FAIL ') + name, flush=True)

@@ -28,6 +28,9 @@ class CDP:
         self.sock = socket.create_connection(("127.0.0.1", parsed.port), timeout=15)
         self.identifier = 0
         self.exceptions = []
+        self.frames = []
+        self.capture_frames = False
+        self.history_events = []
         key = base64.b64encode(os.urandom(16)).decode()
         self.sock.sendall((f"GET {parsed.path} HTTP/1.1\r\nHost: 127.0.0.1:{parsed.port}\r\n"
                            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
@@ -47,12 +50,16 @@ class CDP:
             data += part
         return data
 
-    def command(self, method, params=None):
+    def send(self, method, params=None):
         self.identifier += 1
         data = json.dumps({"id": self.identifier, "method": method, "params": params or {}}).encode()
         mask = os.urandom(4)
         header = bytes([129, 128 | len(data)]) if len(data) < 126 else bytes([129, 254]) + struct.pack("!H", len(data))
         self.sock.sendall(header + mask + bytes(value ^ mask[i % 4] for i, value in enumerate(data)))
+        return self.identifier
+
+    def command(self, method, params=None):
+        request_id = self.send(method, params)
         while True:
             prefix = self.exact(2)
             length = prefix[1] & 127
@@ -63,9 +70,15 @@ class CDP:
             if prefix[1] & 128:
                 raise RuntimeError("Unexpected masked CDP reply")
             reply = json.loads(self.exact(length))
+            if reply.get('method') in ('Page.frameNavigated', 'Page.backForwardCacheNotUsed'):
+                self.history_events.append({'event': reply['method'], 'data': reply['params']})
+            if reply.get('method') == 'Page.screencastFrame':
+                if self.capture_frames:
+                    self.frames.append(reply['params'])
+                self.send('Page.screencastFrameAck', {'sessionId': reply['params']['sessionId']})
             if reply.get("method") == "Runtime.exceptionThrown":
                 self.exceptions.append(reply["params"])
-            if reply.get("id") == self.identifier:
+            if reply.get("id") == request_id:
                 if "error" in reply:
                     raise RuntimeError(reply["error"])
                 return reply["result"]
@@ -79,12 +92,13 @@ class CDP:
     def wait(self, expression):
         deadline = time.monotonic() + 12
         while time.monotonic() < deadline:
-            if self.evaluate(expression):
+            if self.evaluate("document.readyState === 'complete' && (" + expression + ")"):
                 return
             time.sleep(.04)
         raise AssertionError("Browser deadline: " + expression)
 
     def navigate(self, url):
+        self.command('Page.bringToFront')
         self.command("Page.navigate", {"url": url})
         self.wait("location.href === " + json.dumps(url) + " && document.readyState === 'complete'")
 
@@ -113,7 +127,10 @@ def main():
     processes, handles, browsers, results = [], [], [], []
     print("ARTIFACTS " + str(artifacts), flush=True)
 
-    def check(name, expression, browser):
+    def check(name, expression, browser, concealed=False):
+        browser.command('Page.bringToFront')
+        if not concealed:
+            browser.wait("!document.querySelector('script[data-private-actor]') || document.documentElement.hasAttribute('data-private-ready')")
         passed = bool(browser.evaluate(expression))
         results.append({"name": name, "passed": passed})
         print(("PASS " if passed else "FAIL ") + name, flush=True)
@@ -121,6 +138,8 @@ def main():
             raise AssertionError(name)
 
     def shot(browser, name, required=None):
+        browser.command('Page.bringToFront')
+        browser.wait("!document.querySelector('script[data-private-actor]') || document.documentElement.hasAttribute('data-private-ready')")
         if required:
             browser.wait(required)
             check(name + " required capture state is visible", required, browser)
@@ -537,6 +556,8 @@ def main():
             check('Preferences System follows live device appearance', "document.querySelector('input[name=page-theme][value=system]').checked", first)
             second.wait("document.documentElement.dataset.themePreference==='system'")
             check('Preferences updates another tab without changing its workspace', "document.body.innerText.includes('SECOND WORKSPACE ONLY')", second)
+            first.command('Page.bringToFront')
+            first.wait("document.documentElement.hasAttribute('data-private-ready')")
             first.evaluate("document.querySelector('input[name=page-theme][value=system]').focus()")
             first.key('ArrowRight')
             check('Preferences radio choices support keyboard arrows', "document.querySelector('input[name=page-theme][value=light]').checked && document.documentElement.dataset.theme==='light'", first)
@@ -582,10 +603,9 @@ def main():
             viewport(no_script, 1440)
             no_script.command("Emulation.setScriptExecutionDisabled", {"value": True})
             no_script.navigate(url)
-            no_script.click("#workspace-trigger")
-            check("Native workspace disclosure remains usable without JavaScript", "document.querySelector('.workspace-disclosure').open && !!document.querySelector('#workspace-panel a[href]')", no_script)
+            check("Private shell fails closed without JavaScript", "getComputedStyle(document.querySelector('.shell')).display==='none' && document.querySelector('#private-history-status').innerText.includes('Enable JavaScript')", no_script, concealed=True)
             no_script.navigate(preferences_url)
-            check('Preferences honestly explains JavaScript requirement without a write action', "document.body.innerText.includes('Enable JavaScript') && document.querySelectorAll('form').length===1", no_script)
+            check('Preferences honestly explains JavaScript requirement without a write action', "document.body.innerText.includes('Enable JavaScript') && getComputedStyle(document.querySelector('.shell')).display==='none' && document.querySelectorAll('form').length===1", no_script, concealed=True)
 
             check("Sign out without CSRF is still rejected", "fetch('/app/sign-out/',{method:'POST'}).then(r=>r.status===403)", first)
             first.click("#account-trigger")

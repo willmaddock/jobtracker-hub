@@ -1,0 +1,8 @@
+{% extends 'admin/base_site.html' %}
+{% load static %}
+{% block extrahead %}{{ block.super }}{% if request.private_history_actor %}
+<style {% csp_nonce_attr %}>html:not([data-private-ready]) body>:not(#private-history-status){display:none!important}</style>
+<link rel="stylesheet" href="{% static 'web/private_history.css' %}" {% csp_nonce_attr %}>
+<script src="{% static 'web/private_history.js' %}" data-private-actor="{{ request.private_history_actor }}" {% csp_nonce_attr %}></script>
+{% endif %}{% endblock %}
+{% block extrabody %}{{ block.super }}{% if request.private_history_actor %}<div id="private-history-status" role="status">This private page is concealed until JavaScript can safely display it. Enable JavaScript and reload to check your session.</div>{% endif %}{% endblock %}
