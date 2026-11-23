@@ -39,10 +39,13 @@ def edit(request, workspace_id, application_id):
     detail_href = reverse('web:application-detail', args=[workspace.pk, application.pk]) + state.url()
     form = ApplicationEditForm(request.POST if request.method == 'POST' else None,
         application=application, projection=projection)
-    context = _shell(request, workspace, 'pipeline')
+    attention = state.origin == 'attention'
+    context = _shell(request, workspace, 'attention' if attention else 'pipeline')
     context.update(application_edit=True, application=projection, form=form,
+        attention_context=attention, return_context_label='Follow-ups' if attention else 'Applications',
         query_state=state, detail_href=detail_href,
-        return_href=reverse('web:pipeline', args=[workspace.pk]) + state.url())
+        return_href=(reverse('web:attention', args=[workspace.pk]) + state.url(selected=None)) if attention
+            else reverse('web:pipeline', args=[workspace.pk]) + state.url())
     status = 200
     if request.method == 'POST':
         status = 400

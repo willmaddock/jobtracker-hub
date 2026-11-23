@@ -346,11 +346,11 @@ def main():
             check("Long unbroken role text cannot widen mobile page", "document.documentElement.scrollWidth<=innerWidth", first)
             first.click("#mobile-nav-toggle")
             check("Drawer focuses navigation and makes main content inert", "document.querySelector('#app-main').inert && document.activeElement.hasAttribute('data-nav-close') && document.querySelector('#app-sidebar').getAttribute('aria-modal')==='true'", first)
-            first.evaluate("document.querySelector('.side .ni[aria-label=Applications]').focus()")
+            first.evaluate("document.querySelector('.side .ni[aria-label=\"Needs Attention\"]').focus()")
             first.key("Tab")
             check("Drawer wraps Tab at last control", "document.activeElement.classList.contains('brand')", first)
             first.key("Tab", shift=True)
-            check("Drawer wraps Shift-Tab at first control", "document.activeElement.getAttribute('aria-label')==='Applications'", first)
+            check("Drawer wraps Shift-Tab at first control", "document.activeElement.getAttribute('aria-label')==='Needs Attention'", first)
             shot(first, "mobile-navigation")
             first.click("#workspace-trigger")
             check("Mobile workspace panel stays within viewport", "(()=>{let r=document.querySelector('#workspace-panel').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight})()", first)
@@ -785,6 +785,78 @@ def main():
                   "Promise.all(["+json.dumps(origin+f"/app/w/{info['private']}/applications/{info['foreign_app']}/edit/")+","+json.dumps(origin+f"/app/w/{info['detail_workspace']}/applications/{info['trashed_detail_app']}/edit/")+"].map(u=>fetch(u).then(r=>r.status===404))).then(x=>x.every(Boolean))",first)
             first.navigate(url)
 
+            # UI-05A: a dedicated, read-only queue and contextual existing detail/edit links.
+            attention_path = f"/app/w/{info['attention_workspace']}/attention/"
+            attention_url = origin + attention_path
+            viewport(first, 1440)
+            attention_before = first.evaluate("fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint)")
+            first.navigate(attention_url)
+            check('UI05A uses the supported shell and active attention navigation',
+                  "document.querySelector('h1').textContent==='Follow-ups & attention' && document.querySelector('.ni[aria-current=page]').getAttribute('aria-label')==='Needs Attention' && document.querySelector('.breadcrumbs').textContent.includes('Follow-ups')", first)
+            check('UI05A authoritative queue excludes archived snoozed future trashed and foreign records',
+                  "document.querySelectorAll('.attention-item').length===3 && !['UPCOMING EXCLUDED','ARCHIVED ATTENTION EXCLUDED','SNOOZED ATTENTION EXCLUDED','TRASHED ATTENTION EXCLUDED','PRIVATE EXCLUDED'].some(s=>document.body.innerText.includes(s))", first)
+            check('UI05A priority puts due quiet application first and displays existing reasons',
+                  "document.querySelector('.attention-item').dataset.applicationId==="+json.dumps(str(info['attention_both']))+" && document.querySelector('.attention-item .attention-reasons').textContent.includes('Action due') && document.querySelector('.attention-item .attention-reasons').textContent.includes('Quiet activity')", first)
+            check('UI05A missing next action and job title have helpful text',
+                  "document.body.innerText.includes('No next action set.') && document.body.innerText.includes('Job title not provided')", first)
+            check('UI05A action descriptions are escaped and never execute',
+                  "!window.attentionInjected && !document.querySelector('.attention-item script') && document.querySelector('[data-application-id=\""+str(info['attention_due'])+"\"] .attention-next-action').textContent.includes('<script>')", first)
+            check('UI05A filter controls have programmatic labels and a status group',
+                  "['search-input','attention-reason','attention-sort'].every(id=>!!document.querySelector('label[for='+id+']')) && document.querySelector('.attention-statuses legend').textContent==='Application status'", first)
+            check('UI05A provides a GET filter and no inline mutation forms',
+                  "document.querySelector('.attention-filters').method==='get' && document.querySelectorAll('form[method=post]').length===1 && !document.querySelector('.attention-page [data-action]')", first)
+            first.evaluate("document.querySelector('#search-input').focus()")
+            first.key('Tab')
+            check('UI05A keyboard reaches the attention reason in order',"document.activeElement.id==='attention-reason'",first)
+            first.key('Tab')
+            check('UI05A keyboard reaches sorting with visible focus',
+                  "document.activeElement.id==='attention-sort' && getComputedStyle(document.activeElement).outlineStyle!=='none'",first)
+            first.evaluate("document.querySelector('#search-input').value="+json.dumps(info['query_term'])+";document.querySelector('#attention-reason').value='due';document.querySelector('#attention-sort').value='company';document.querySelector('[name=status][value=applied]').checked=true;document.querySelector('[name=status][value=interviewing]').checked=true;true")
+            first.click('.attention-filters button[type=submit]')
+            first.wait("document.readyState==='complete' && new URLSearchParams(location.search).get('q')==="+json.dumps(info['query_term']))
+            check('UI05A GET filtering preserves Unicode and repeated status context',
+                  "document.querySelectorAll('.attention-item').length===1 && new URLSearchParams(location.search).getAll('status').length===2 && document.querySelector('#search-input').value==="+json.dumps(info['query_term']),first)
+            first.evaluate("document.querySelector('.attention-links a').focus()")
+            first.key('Enter');first.wait("!!document.querySelector('.application-detail')")
+            check('UI05A detail backlink preserves scoped queue filters without a stale selection',
+                  "(()=>{const u=new URL(document.querySelector('.detail-back').href),p=u.searchParams;return u.pathname==="+json.dumps(attention_path)+"&&p.get('origin')==='attention'&&p.get('attention')==='due'&&p.getAll('status').length===2&&!p.has('selected')})()",first)
+            first.click('.application-edit-link');first.wait("!!document.querySelector('.edit-form')")
+            check('UI05A existing edit page retains queue context and breadcrumb',
+                  "new URLSearchParams(location.search).get('origin')==='attention' && document.querySelector('.breadcrumbs a[href*=\"/attention/\"]').textContent==='Follow-ups'",first)
+            first.click('.edit-detail-back');first.wait("!!document.querySelector('.application-detail')")
+            first.click('.detail-back');first.wait("!!document.querySelector('.attention-page')")
+            check('UI05A detail edit and queue round trip retains the selected filters',
+                  "document.querySelectorAll('.attention-item').length===1 && document.querySelector('#attention-sort').value==='company' && document.querySelector('#attention-reason').value==='due'",first)
+            first.navigate(attention_url+'?q=No+matching+application')
+            check('UI05A filtered empty state offers safe clearing',
+                  "document.querySelector('#attention-empty-title').textContent==='No follow-ups match these filters' && !!document.querySelector('.attention-filter-actions a')",first)
+            first.click('.attention-filter-actions a');first.wait("document.querySelectorAll('.attention-item').length===3")
+            check('UI05A clearing filters restores the authority queue',
+                  "!new URLSearchParams(location.search).has('q') && document.querySelector('#attention-sort').value==='priority'",first)
+            for theme in ('light','dark'):
+                first.click('#account-trigger');first.click('[data-theme-set="'+theme+'"]');first.key('Escape')
+                check('UI05A queue uses shared '+theme+' appearance',
+                      "document.documentElement.dataset.theme==="+json.dumps(theme)+" && document.documentElement.scrollWidth<=innerWidth",first)
+                shot(first,'ui05a-desktop-'+theme,full_page=True)
+            for width in [390,320]:
+                viewport(first,width,844)
+                check('UI05A narrow queue controls and rows fit '+str(width),
+                      "document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll('.attention-item,.attention-filters')].every(e=>e.getBoundingClientRect().right<=innerWidth)",first)
+                shot(first,'ui05a-mobile-dark-'+str(width),full_page=True)
+            viewport(first,1440)
+            check('UI05A foreign workspace is non-disclosing and HEAD is read-only',
+                  "Promise.all([fetch("+json.dumps(origin+f"/app/w/{info['private']}/attention/")+").then(r=>r.status===404),fetch("+json.dumps(attention_url)+",{method:'HEAD'}).then(async r=>r.status===200&&(await r.text())==='')]).then(x=>x.every(Boolean))",first)
+            check('UI05A valid-CSRF mutation attempts remain unsupported',
+                  "(async()=>{const c=await(await fetch('/api/auth/csrf')).json();return(await fetch("+json.dumps(attention_url)+",{method:'POST',headers:{'X-CSRFToken':c.csrfToken},body:new URLSearchParams({action:'snooze'})})).status===405})()",first)
+            first.click('#workspace-trigger')
+            first.click('#workspace-panel a[href^="/app/w/'+str(info['second'])+'/attention/"]')
+            first.wait("location.pathname==="+json.dumps(f"/app/w/{info['second']}/attention/")+" && !!document.querySelector('.attention-page')")
+            check('UI05A workspace switching keeps the queue and isolates its data',
+                  "document.querySelector('#attention-empty-title').textContent==='No applications need attention' && !document.body.innerText.includes('Contact recruiter')",first)
+            check('UI05A GET HEAD filtering and navigation leave business data unchanged',
+                  "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint==="+json.dumps(attention_before)+")",first)
+            first.navigate(url)
+
             profile_url = origin + f"/app/account/profile/?workspace={info['workspace']}"
             preferences_url = origin + f"/app/account/preferences/?workspace={info['workspace']}"
             viewport(first, 1440)
@@ -886,6 +958,8 @@ def main():
                   "fetch(" + json.dumps(create_url) + ").then(r=>new URL(r.url).pathname==='/')", first)
             check('UI04C2 anonymous edit page redirects without exposing records',
                   "fetch("+json.dumps(edit_url)+").then(r=>new URL(r.url).pathname==='/')",first)
+            check('UI05A anonymous attention requests redirect before exposing data',
+                  "fetch("+json.dumps(attention_url)+").then(r=>new URL(r.url).pathname==='/')",first)
             login(first, "ui01-empty")
             first.navigate(origin + "/app/")
             check("No-workspace page renders shell without creating data", "document.body.innerText.includes('No tracker yet') && document.querySelectorAll('#workspace-panel a').length===0 && !document.querySelector('a[href*=\"/app/w/\"]')", first)
@@ -913,17 +987,23 @@ def main():
                   "fetch(" + json.dumps(urlsplit(mfa_info['mfa_detail_path']).path.rsplit('/', 2)[0] + '/new/') + ").then(r=>new URL(r.url).pathname==='/')", guarded)
             check('UI04C2 pending MFA cannot read or submit an edit form',
                   "(async()=>{const c=await(await fetch('/api/auth/csrf')).json();const rs=await Promise.all([fetch("+json.dumps(mfa_info['mfa_detail_path']+'edit/')+"),fetch("+json.dumps(mfa_info['mfa_detail_path']+'edit/')+",{method:'POST',headers:{'X-CSRFToken':c.csrfToken},body:new URLSearchParams({expected_revision:'0',notes:'Must not write'})})]);return rs.every(r=>new URL(r.url).pathname==='/')})()",guarded)
+            check('UI05A pending MFA cannot read its owned queue',
+                  "fetch("+json.dumps(mfa_info['mfa_detail_path'].split('/applications/')[0]+'/attention/')+").then(r=>new URL(r.url).pathname==='/')",guarded)
             verified = mfa_post('/api/auth/mfa/verify', {'code': mfa_info['recovery_code']})
             check('Existing MFA completion admits account pages',
                   json.dumps(verified['status'] == 200) + " && Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>r.status===200&&new URL(r.url).pathname===p))).then(x=>x.every(Boolean))", guarded)
             check('UI04A verified session can read its owned detail page',
                   "fetch(" + json.dumps(mfa_info['mfa_detail_path']) + ").then(async r=>r.status===200&&(await r.text()).includes('VERIFIED DETAIL ONLY'))", guarded)
+            check('UI05A verified session can read its owned attention page',
+                  "fetch("+json.dumps(mfa_info['mfa_detail_path'].split('/applications/')[0]+'/attention/')+").then(async r=>r.status===200&&(await r.text()).includes('Follow-ups &amp; attention'))",guarded)
             mfa_post('/api/auth/logout', {})
             enrollment = mfa_post('/api/auth/login', {'username': 'ui01-demo', 'password': 'disposable-ui01-password'})
             check('Enrollment-required session cannot read account pages',
                   json.dumps(enrollment['status'] == 200 and enrollment['body'].get('mfa_enrollment_required') is True) + " && Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>new URL(r.url).pathname==='/'))).then(x=>x.every(Boolean))", guarded)
             check('UI04A enrollment-required session cannot read application details',
                   "fetch(" + json.dumps(urlsplit(detail_url).path) + ").then(r=>new URL(r.url).pathname==='/')", guarded)
+            check('UI05A enrollment-required session cannot read attention data',
+                  "fetch("+json.dumps(f"/app/w/{mfa_info['attention_workspace']}/attention/")+").then(r=>new URL(r.url).pathname==='/')",guarded)
             # A separate, temporary browser profile exercises genuine browser zoom,
             # rather than substituting pinch scaling or a narrow viewport.
             zoom_profile = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix='jth-ui04a-zoom-')))
@@ -989,6 +1069,14 @@ def main():
                 check('UI04C2 zoom preserves keyboard field order at width '+str(width),
                       "document.activeElement.id==='id_next_action'",zoomed)
                 shot(zoomed,'ui04c2-zoom200-'+str(width),full_page=True)
+                zoomed.navigate(attention_url)
+                check('UI05A attention fits measured 200% zoom at width '+str(width),
+                      "devicePixelRatio===2 && document.documentElement.scrollWidth<=innerWidth && !!document.querySelector('.attention-page')",zoomed)
+                zoomed.evaluate("document.querySelector('#search-input').focus()")
+                zoomed.key('Tab')
+                check('UI05A attention preserves keyboard access at 200% width '+str(width),
+                      "document.activeElement.id==='attention-reason'",zoomed)
+                shot(zoomed,'ui05a-zoom200-'+str(width),full_page=True)
                 zoomed.navigate(detail_url)
             (artifacts / 'ui04a-zoom-measurements.json').write_text(json.dumps(zoom_measurements, indent=2))
 

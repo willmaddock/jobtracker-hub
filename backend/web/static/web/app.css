@@ -171,6 +171,34 @@ select{height:44px;background:var(--panel);color:var(--text);border:1px solid va
 .edit-review-confirmation input{width:20px;height:20px;flex:none;accent-color:var(--accent);margin-top:3px}
 .edit-current dd{font-weight:400}
 
+/* Read-only attention queue; membership and dates come from the core projection. */
+.attention-page{display:flex;flex-direction:column;gap:24px;min-width:0;width:100%}
+.attention-page p{margin:0;overflow-wrap:anywhere}
+.attention-heading{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}
+.attention-heading .eyebrow{margin-bottom:6px}.attention-heading .sub{margin-top:8px}
+.attention-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:0}
+.attention-counts dt{color:var(--soft);font-size:13px}.attention-counts dd{font-weight:700;font-size:26px;margin:4px 0 0}
+.attention-filters{display:flex;flex-direction:column;gap:18px;min-width:0}
+.attention-filter-row{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr);gap:16px}
+.attention-filter-row label{display:flex;flex-direction:column;gap:8px;min-width:0;font-size:14px;font-weight:600}
+.attention-filter-row input,.attention-filter-row select{width:100%;min-width:0;min-height:44px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:16px}
+.attention-statuses{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:8px 20px;min-width:0}
+.attention-statuses legend{font-weight:600;font-size:14px;padding:0;margin-bottom:8px}
+.attention-statuses label{display:flex;align-items:center;gap:6px;min-height:44px;font-size:14px}
+.attention-statuses input{width:18px;height:18px;accent-color:var(--accent)}
+.attention-filter-actions{display:flex;flex-wrap:wrap;gap:12px}
+.attention-list{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:16px}
+.attention-item{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.5fr) auto;align-items:start;gap:24px}
+.attention-identity,.attention-followup{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.attention-identity h2{font-size:18px;margin:0;overflow-wrap:anywhere}.attention-identity h2 a{color:var(--accent-text);text-underline-offset:3px}
+.attention-reasons{display:flex;flex-wrap:wrap;gap:8px;font-size:12px;font-weight:650;color:var(--accent-text)}
+.attention-reasons span{border:1px solid var(--pill-line);background:var(--pill-bg);border-radius:999px;padding:4px 10px}
+.attention-next-action{white-space:pre-line}.attention-followup .sub{font-size:13px}
+.attention-links{display:flex;flex-direction:column;gap:8px}.attention-links .btn{justify-content:center;white-space:normal;text-align:center}
+.attention-empty h2{font-size:20px;margin:0 0 8px}.attention-empty .btn{margin-top:16px;margin-right:8px}
+@media(max-width:1100px){.attention-item{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr)}.attention-links{grid-column:1/-1;flex-direction:row;flex-wrap:wrap}}
+@media(max-width:640px){.attention-filter-row,.attention-item{grid-template-columns:minmax(0,1fr)}.attention-counts{gap:8px}.attention-counts .card{padding:12px}.attention-counts dt{font-size:12px}.attention-item{gap:20px}}
+
 /* Kanban */
 .kb{display:grid;grid-template-columns:repeat(6,minmax(210px,1fr));gap:14px;overflow-x:auto;align-items:start}
 .col{background:var(--panel-hi);border:1px solid var(--border);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:120px}

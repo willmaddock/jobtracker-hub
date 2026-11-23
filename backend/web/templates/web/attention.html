@@ -1,0 +1,28 @@
+{% extends 'web/base.html' %}
+{% load web_ui %}
+{% block title %}Follow-ups · JobTracker Hub{% endblock %}
+{% block content %}
+<div class="attention-page">
+  <header class="attention-heading"><div><p class="eyebrow">{{ workspace.name }}</p><h1>Follow-ups &amp; attention</h1><p class="sub">{{ shown_count }} of {{ total }} application{{ total|pluralize }} shown · Dates use {{ workspace.calendar_timezone }}.</p></div><a class="btn" href="{{ pipeline_href }}">View applications</a></header>
+  <p class="sub" id="attention-scope">Due actions and quiet activity from Applications. Archived, trashed and currently snoozed applications are hidden. Future actions appear only when quiet activity also needs attention.</p>
+  <dl class="attention-counts"><div class="card"><dt>In queue</dt><dd>{{ total }}</dd></div><div class="card"><dt>Action due</dt><dd>{{ due_count }}</dd></div><div class="card"><dt>Quiet activity</dt><dd>{{ stale_count }}</dd></div></dl>
+  <form method="get" class="card attention-filters" aria-label="Follow-up filters" aria-describedby="attention-scope">
+    {% pipeline_fields exclude='q,status,sort,attention,archived,selected' %}
+    <div class="attention-filter-row"><label for="search-input">Search company or job title<input type="search" id="search-input" name="q" value="{{ query_state.q }}" placeholder="Search this queue"></label>
+      <label for="attention-reason">Attention reason<select id="attention-reason" name="attention"><option value="">All attention</option><option value="due"{% if query_state.attention == 'due' %} selected{% endif %}>Action due</option><option value="stale"{% if query_state.attention == 'stale' %} selected{% endif %}>Quiet activity</option></select></label>
+      <label for="attention-sort">Sort by<select id="attention-sort" name="sort">{% for key, label in sorts %}<option value="{{ key }}"{% if key == query_state.sort %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label></div>
+    <fieldset class="attention-statuses"><legend>Application status</legend>{% for status in statuses %}<label><input type="checkbox" name="status" value="{{ status }}"{% if status in query_state.status %} checked{% endif %}> {{ status|capfirst }}</label>{% endfor %}</fieldset>
+    <div class="attention-filter-actions"><button class="btn pri" type="submit">Apply filters</button>{% if filters_active %}<a class="btn" href="{{ clear_filters_href }}">Clear filters</a>{% endif %}</div>
+  </form>
+  {% if rows %}
+  <ul class="attention-list" aria-label="Applications needing attention">
+    {% for a in rows %}<li class="card attention-item" data-application-id="{{ a.id }}">
+      <div class="attention-identity"><h2><a href="{{ a.detail_href }}">{{ a.effective_company }}</a></h2><p>{{ a.role_label|default:'Job title not provided' }}</p>{% include 'web/includes/application_status.html' with status=a.effective_status %}</div>
+      <div class="attention-followup"><div class="attention-reasons">{% if a.next_action_due %}<span>Action due</span>{% endif %}{% if a.is_stale %}<span>Quiet activity</span>{% endif %}</div>
+        <p class="attention-next-action">{{ a.next_action|default:'No next action set.' }}</p><p class="sub">{% if a.next_action_date %}Next action date: <time datetime="{{ a.next_action_date|date:'Y-m-d' }}">{{ a.next_action_date|date:'Y-m-d' }}</time>{% else %}No next action date set.{% endif %}</p><p class="sub">{{ a.activity_label|default:'No activity date recorded.' }}</p></div>
+      <nav class="attention-links" aria-label="Actions for {{ a.effective_company }} · {{ a.role_label }}"><a class="btn" href="{{ a.detail_href }}">View application</a><a class="btn" href="{{ a.edit_href }}">Edit application</a></nav>
+    </li>{% endfor %}
+  </ul>
+  {% else %}<section class="card attention-empty" aria-labelledby="attention-empty-title"><h2 id="attention-empty-title">{% if total %}No follow-ups match these filters{% else %}No applications need attention{% endif %}</h2><p class="sub">{% if total %}Try another company, status or attention reason.{% else %}There are no due or stale applications in this queue. You can review all applications from the Pipeline.{% endif %}</p>{% if filters_active %}<a class="btn" href="{{ clear_filters_href }}">Clear filters</a>{% endif %}<a class="btn" href="{{ pipeline_href }}">View applications</a></section>{% endif %}
+</div>
+{% endblock %}

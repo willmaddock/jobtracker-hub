@@ -20,7 +20,7 @@ def detail(request, workspace_id, application_id):
     workspace = _owned_workspace(request, workspace_id)
     queryset = Application.objects.live().filter(workspace=workspace, section="applications")
     state = PipelineQuery.parse(request.GET)
-    context = _shell(request, workspace, "pipeline")
+    context = _shell(request, workspace, "attention" if state.origin else "pipeline")
     try:
         application = get_object_or_404(queryset, pk=application_id)
         rows = load_applications(queryset.filter(pk=application.pk))
@@ -39,13 +39,17 @@ def detail(request, workspace_id, application_id):
         state = state.updated(selected=application["id"])
 
     pipeline = reverse("web:pipeline", args=[workspace.pk])
+    attention = state.origin == 'attention'
+    return_url = reverse('web:attention', args=[workspace.pk]) if attention else pipeline
     context.update(
         application_detail=True,
+        attention_context=attention,
+        return_context_label='Follow-ups' if attention else 'Applications',
         application=application,
         query_state=state,
-        return_href=pipeline + state.url(),
-        return_label="Back to Kanban" if state.view == "kanban" else "Back to applications",
-        list_href=pipeline + state.url(view="list"),
-        kanban_href=pipeline + state.url(view="kanban"),
+        return_href=return_url + state.url(selected=None) if attention else return_url + state.url(),
+        return_label='Back to follow-ups' if attention else "Back to Kanban" if state.view == "kanban" else "Back to applications",
+        list_href=pipeline + state.for_pipeline().url(view="list"),
+        kanban_href=pipeline + state.for_pipeline().url(view="kanban"),
     )
     return render(request, "web/applications/detail.html", context, status=200 if application else 404)

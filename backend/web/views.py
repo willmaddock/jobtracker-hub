@@ -26,7 +26,7 @@ STATUS_COLORS = {"drafted": "#94A3B8", "applied": "#6D8BF7", "interviewing": "#3
 # (key, label, icon path, ready)
 NAV = [
     ("pipeline", "Applications", "M4 20V10M10 20V4M16 20v-7M22 20H2", True),
-    ("attention", "Needs Attention", "M12 3l10 18H2zM12 10v5M12 18h.01", False),
+    ("attention", "Needs Attention", "M12 3l10 18H2zM12 10v5M12 18h.01", True),
     ("browse", "Browse by Section", "M3 6a2 2 0 012-2h4l2 3h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z", False),
     ("search-hub", "Search Hub", "M12 8v4M12 12l-6 5M12 12l6 5M12 4m-2 0a2 2 0 104 0 2 2 0 10-4 0M5 19m-2 0a2 2 0 104 0 2 2 0 10-4 0M19 19m-2 0a2 2 0 104 0 2 2 0 10-4 0", False),
     ("email-sync", "Email Sync", "M3 5h18v14H3zM3 7l9 6 9-6", False),
@@ -45,6 +45,7 @@ def _shell(request, workspace, active, attention_count=0):
         "workspace": workspace,
         "workspaces": request.user.workspaces.all(),
         "nav": [{"key": k, "label": lab, "icon": i, "ready": r, "active": k == active,
+                 "href": reverse(f"web:{k}", args=[workspace.pk]) if workspace and r else None,
                  "badge": attention_count if k == "attention" and attention_count else None}
                 for k, lab, i, r in NAV],
         "year": timezone.now().year,
@@ -96,7 +97,7 @@ def pipeline(request, workspace_id):
     everything = load_applications(queryset)
     attention_count = len(needs_attention(everything))
 
-    state = PipelineQuery.parse(request.GET)
+    state = PipelineQuery.parse(request.GET).for_pipeline()
     q, view, sort = state.q, state.view, state.sort
     show_archived, status_filter = state.archived, state.status
 

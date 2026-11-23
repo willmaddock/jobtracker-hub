@@ -136,6 +136,25 @@ def main():
             role_label="Edit fixture analyst", status="applied")
         Override.objects.create(application=edit_app,notes='Saved edit fixture notes',manual_status='ghosted',
             next_action='Contact recruiter',next_action_date=today+timedelta(days=3))
+        attention_workspace = Workspace.objects.create(owner=owner, name='Follow-ups & attention')
+        attention_due = Application.objects.create(workspace=attention_workspace, section='applications',
+            company=query_term, role_label='Follow-up analyst', status='applied', last_activity_date=today-timedelta(days=2))
+        Override.objects.create(application=attention_due, next_action='Contact recruiter\n<script>window.attentionInjected=true</script>',
+            next_action_date=today-timedelta(days=1))
+        attention_quiet = Application.objects.create(workspace=attention_workspace, section='applications',
+            company='Quiet application', role_label='', status='applied', last_activity_date=today-timedelta(days=21))
+        attention_both = Application.objects.create(workspace=attention_workspace, section='applications',
+            company='Both attention reasons', role_label='Research engineer', status='interviewing',
+            last_activity_date=today-timedelta(days=45))
+        Override.objects.create(application=attention_both, next_action='Arrange a conversation', next_action_date=today)
+        for label, options in [('UPCOMING EXCLUDED', {'next_action_date': today+timedelta(days=3)}),
+                               ('ARCHIVED ATTENTION EXCLUDED', {'next_action_date': today, 'archived': True}),
+                               ('SNOOZED ATTENTION EXCLUDED', {'next_action_date': today, 'snoozed_until': today+timedelta(days=1)}),
+                               ('TRASHED ATTENTION EXCLUDED', {'next_action_date': today})]:
+            app = Application.objects.create(workspace=attention_workspace, section='applications', company=label,
+                status='applied', last_activity_date=today-timedelta(days=1),
+                trashed_at=timezone.now() if label.startswith('TRASHED') else None)
+            Override.objects.create(application=app, **options)
         mfa_info = {}
         if args.mfa_required:
             from accounts import mfa, totp
@@ -181,6 +200,8 @@ def main():
                                  "detail_workspace": detail_workspace.pk, "detail_app": detail_app.pk,
                                  "creation_workspace": creation_workspace.pk, "creation_category": creation_category.pk,
                                  "edit_workspace": edit_workspace.pk, "edit_app": edit_app.pk,
+                                 "attention_workspace": attention_workspace.pk, "attention_due": attention_due.pk,
+                                 "attention_quiet": attention_quiet.pk, "attention_both": attention_both.pk,
                                  "foreign_category": foreign_category.pk,
                                  "sparse_app": sparse_app.pk, "trashed_detail_app": trashed_app.pk,
                                  "foreign_app": private_application.pk, **mfa_info})

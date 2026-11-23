@@ -1,10 +1,11 @@
-"""Pipeline presentation state only; ownership and row availability belong to the view."""
+"""Application-page presentation state; ownership and row availability stay in views."""
 from dataclasses import dataclass, replace
 from urllib.parse import urlencode
 
 
 STATUSES = ["drafted", "applied", "interviewing", "ghosted", "rejected", "unknown"]
 SORTS = [("recent", "Recently applied"), ("company", "Company A to Z"), ("quiet", "Longest quiet")]
+ATTENTION_SORTS = [("priority", "Attention priority"), *SORTS]
 
 
 @dataclass(frozen=True)
@@ -15,9 +16,14 @@ class PipelineQuery:
     archived: bool = False
     view: str = "list"
     selected: int | None = None
+    origin: str = ""
+    attention: str = ""
 
     @classmethod
-    def parse(cls, query):
+    def parse(cls, query, *, origin=None):
+        # Navigation origin is an allowlisted page name, never a supplied return URL.
+        origin = "attention" if (origin or query.get("origin")) == "attention" else ""
+        sorts = ATTENTION_SORTS if origin else SORTS
         raw_id = query.get("selected", "").strip()
         # Bound parsing to positive signed-bigint IDs, including adversarial input.
         selected = int(raw_id) if len(raw_id) <= 19 and raw_id.isascii() and raw_id.isdigit() else None
@@ -26,14 +32,19 @@ class PipelineQuery:
         return cls(
             q=query.get("q", "").strip(),
             status=tuple(dict.fromkeys(s for s in query.getlist("status") if s in STATUSES)),
-            sort=query.get("sort") if query.get("sort") in dict(SORTS) else "recent",
+            sort=query.get("sort") if query.get("sort") in dict(sorts) else "priority" if origin else "recent",
             archived=query.get("archived") == "1",
             view="kanban" if query.get("view") == "kanban" else "list",
             selected=selected,
+            origin=origin,
+            attention=query.get("attention") if origin and query.get("attention") in {"due", "stale"} else "",
         )
 
     def updated(self, **changes):
         return replace(self, **changes)
+
+    def for_pipeline(self):
+        return self.updated(origin="", attention="", sort=self.sort if self.sort in dict(SORTS) else "recent")
 
     def items(self, exclude=()):
         values = [("view", self.view), ("sort", self.sort)]
@@ -44,6 +55,10 @@ class PipelineQuery:
             values.append(("archived", "1"))
         if self.selected is not None:
             values.append(("selected", str(self.selected)))
+        if self.origin == "attention":
+            values.append(("origin", "attention"))
+            if self.attention:
+                values.append(("attention", self.attention))
         return [(key, value) for key, value in values if key not in exclude]
 
     def url(self, **changes):
