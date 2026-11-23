@@ -61,6 +61,7 @@ def main():
         from django.utils import timezone
         from accounts.models import User, Workspace
         from applications.models import Application, Override, StatusHistory
+        from documents.models import Category
 
         call_command("migrate", verbosity=0)  # only the new temporary fixture DB
         owner = User.objects.create_user("ui01-demo", password="disposable-ui01-password",
@@ -127,6 +128,9 @@ def main():
                                                 company="Minimal application", role_label="", status="unknown")
         trashed_app = Application.objects.create(workspace=detail_workspace, section="applications",
                                                  company="TRASHED DETAIL EXCLUDED", trashed_at=timezone.now())
+        creation_workspace = Workspace.objects.create(owner=owner, name="Native creation & isolation")
+        creation_category = Category.objects.create(workspace=creation_workspace, name="Research opportunities", section="leads")
+        foreign_category = Category.objects.create(workspace=private, name="PRIVATE EXCLUDED CATEGORY", section="leads")
         mfa_info = {}
         if args.mfa_required:
             from accounts import mfa, totp
@@ -170,6 +174,8 @@ def main():
                                  "query_term": query_term, "empty_workspace": empty_workspace.pk,
                                  "archived_workspace": archived_workspace.pk,
                                  "detail_workspace": detail_workspace.pk, "detail_app": detail_app.pk,
+                                 "creation_workspace": creation_workspace.pk, "creation_category": creation_category.pk,
+                                 "foreign_category": foreign_category.pk,
                                  "sparse_app": sparse_app.pk, "trashed_detail_app": trashed_app.pk,
                                  "foreign_app": private_application.pk, **mfa_info})
 

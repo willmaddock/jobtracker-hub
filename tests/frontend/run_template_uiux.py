@@ -604,6 +604,94 @@ def main():
             viewport(first, 1440)
             first.navigate(url)
 
+            # UI-04B uses native HTML submissions and the real creation authority.
+            create_url = origin + f"/app/w/{info['creation_workspace']}/applications/new/"
+            create_query = '?' + urlencode({'view': 'kanban', 'sort': 'quiet', 'q': info['query_term'],
+                                             'status': ['applied', 'ghosted'], 'archived': '1'}, doseq=True)
+            create_results = origin + f"/app/w/{info['creation_workspace']}/pipeline/" + create_query
+            first.navigate(create_results)
+            first.evaluate("document.querySelector('.new-application-link').focus()")
+            first.key('Enter')
+            first.wait("!!document.querySelector('.creation-form')")
+            check('UI04B Pipeline keyboard entry retains encoded return context',
+                  "document.querySelector('.detail-back').href===" + json.dumps(create_results), first)
+            creation_before = first.evaluate("fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.applications.length)")
+            check('UI04B accessible form offers backend-supported fields and owned categories',
+                  "['company','role_label','status','category_id'].every(n=>{const x=document.querySelector('[name='+n+']');return x&&document.querySelector('label[for='+x.id+']')&&x.getAttribute('aria-describedby')}) && !document.body.innerText.includes('PRIVATE EXCLUDED CATEGORY') && !document.querySelector('[name=notes],[name=date_applied],[name=section]')", first)
+            first.click('.creation-form button[type=submit]')
+            first.wait("!!document.querySelector('.creation-errors')")
+            check('UI04B required-field error is linked, announced and correctly marked',
+                  "document.querySelector('.creation-errors').getAttribute('role')==='alert' && document.querySelector('#id_company').getAttribute('aria-invalid')==='true' && !!document.querySelector('#id_company_errors').textContent.trim() && document.activeElement.id==='creation-errors'", first)
+            check('UI04B invalid form creates no application',
+                  "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.applications.length===" + str(creation_before) + ")", first)
+            first.evaluate("document.querySelector('a[href=\"#id_company\"]').focus()")
+            first.key('Enter')
+            check('UI04B error link gives keyboard focus to the company field',
+                  "document.activeElement.id==='id_company'", first)
+            for theme in ['light', 'dark']:
+                first.click('#account-trigger')
+                first.click(f'[data-theme-set="{theme}"]')
+                first.key('Escape')
+                check('UI04B creation form follows ' + theme + ' theme',
+                      "document.documentElement.dataset.theme===" + json.dumps(theme), first)
+                shot(first, 'ui04b-desktop-' + theme, full_page=True)
+            for width in [390, 320]:
+                viewport(first, width, 844)
+                check('UI04B narrow validation layout and controls fit ' + str(width),
+                      "document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll('.creation-field input,.creation-field select')].every(x=>x.getBoundingClientRect().width>100&&x.getBoundingClientRect().height>=44&&x.getBoundingClientRect().right<=innerWidth)", first)
+                first.click('#mobile-nav-toggle')
+                first.key('Escape')
+                check('UI04B mobile drawer restores keyboard focus ' + str(width),
+                      "document.activeElement.id==='mobile-nav-toggle'", first)
+                shot(first, 'ui04b-mobile-dark-' + str(width), full_page=True)
+            first.click('#account-trigger')
+            first.click('[data-theme-set=light]')
+            first.key('Escape')
+            shot(first, 'ui04b-mobile-light', full_page=True)
+            viewport(first, 1440)
+            create_company = 'Native R&D + C# 50% München 東京'
+            first.evaluate("document.querySelector('#id_company').value=" + json.dumps(create_company) + ";document.querySelector('#id_role_label').value='Research Engineer';document.querySelector('#id_status').value='applied';document.querySelector('#id_category_id').value=" + json.dumps(str(info['creation_category'])) + ";window.nativeSubmission=new URLSearchParams(new FormData(document.querySelector('.creation-form'))).toString();true")
+            native_submission = first.evaluate('window.nativeSubmission')
+            # This fixture body contains only fictional application data, CSRF and an opaque request reference.
+            first.click('.creation-form button[type=submit]')
+            first.wait("!!document.querySelector('.application-detail')")
+            created_path = first.evaluate('location.pathname')
+            check('UI04B successful native creation reaches UI04A detail with correct fields',
+                  "document.querySelector('h1').textContent==='Research Engineer' && document.querySelector('.application-facts').textContent.includes(" + json.dumps(create_company) + ") && document.querySelector('.status-origin').textContent==='Manual override'", first)
+            check('UI04B creation-to-detail preserves repeated filters and encoded navigation',
+                  "(()=>{const u=new URL(document.querySelector('.detail-back').href);return u.pathname===" + json.dumps(urlsplit(create_results).path) + "&&u.searchParams.get('q')===" + json.dumps(info['query_term']) + "&&u.searchParams.getAll('status').join(',')==='applied,ghosted'&&u.searchParams.get('view')==='kanban'&&u.searchParams.get('archived')==='1'&&u.searchParams.get('selected')===location.pathname.split('/').filter(Boolean).at(-1)})()", first)
+            check('UI04B deliberate identical submission replay returns the same application',
+                  "fetch(" + json.dumps(create_url + create_query) + ",{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:" + json.dumps(native_submission) + "}).then(r=>r.status===200&&new URL(r.url).pathname===" + json.dumps(created_path) + ")", first)
+            check('UI04B repeated submission allocates exactly one application',
+                  "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.applications.length===" + str(creation_before + 1) + ")", first)
+            first.navigate(create_url + create_query)
+            first.evaluate("document.querySelector('#id_company').value=" + json.dumps(create_company) + ";document.querySelector('#id_role_label').value='Research Engineer';true")
+            first.click('.creation-form button[type=submit]')
+            first.wait("!!document.querySelector('.creation-duplicates')")
+            check('UI04B duplicate warning requires explicit separate-application confirmation',
+                  "document.querySelector('.creation-duplicates').textContent.includes('Nothing has been merged or created') && !!document.querySelector('button[value=confirm]') && !document.querySelector('.creation-field') && document.querySelector('.creation-duplicates a').pathname===" + json.dumps(created_path), first)
+            check('UI04B duplicate warning has not created a second application',
+                  "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.applications.length===" + str(creation_before + 1) + ")", first)
+            check('UI04B duplicate candidate detail link retains the original result filters',
+                  "(()=>{const u=new URL(document.querySelector('.creation-duplicates a').href);return u.searchParams.get('q')===" + json.dumps(info['query_term']) + "&&u.searchParams.getAll('status').join(',')==='applied,ghosted'&&u.searchParams.get('view')==='kanban'})()", first)
+            shot(first, 'ui04b-duplicate-warning', full_page=True)
+            first.evaluate("document.querySelector('button[value=confirm]').focus()")
+            first.key('Enter')
+            first.wait("!!document.querySelector('.application-detail')")
+            check('UI04B deliberate duplicate continuation creates a distinct application',
+                  "location.pathname!==" + json.dumps(created_path) + " && fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.applications.length===" + str(creation_before + 2) + ")", first)
+            first.navigate(create_url)
+            first.evaluate("document.querySelector('#id_company').value='<img src=x onerror=window.creationInjected=true>';document.querySelector('#id_status').appendChild(new Option('Invalid','invalid'));document.querySelector('#id_status').value='invalid';true")
+            first.click('.creation-form button[type=submit]')
+            first.wait("!!document.querySelector('.creation-errors')")
+            check('UI04B backend validation keeps unsafe input escaped and marks status errors',
+                  "!window.creationInjected && !document.querySelector('.creation-form img') && document.querySelector('#id_company').value.startsWith('<img') && document.querySelector('#id_status').getAttribute('aria-invalid')==='true' && document.querySelector('#id_status_errors').textContent.includes('Unknown status')", first)
+            check('UI04B native creation without CSRF is rejected without an allocation',
+                  "fetch(" + json.dumps(create_url) + ",{method:'POST',body:new URLSearchParams({company:'Must not allocate',request_key:'no_csrf_request_12345'})}).then(r=>r.status===403)", first)
+            check('UI04B foreign workspace creation page is refused',
+                  "fetch(" + json.dumps(origin + f"/app/w/{info['private']}/applications/new/") + ").then(r=>r.status===404)", first)
+            first.navigate(url)
+
             profile_url = origin + f"/app/account/profile/?workspace={info['workspace']}"
             preferences_url = origin + f"/app/account/preferences/?workspace={info['workspace']}"
             viewport(first, 1440)
@@ -701,6 +789,8 @@ def main():
             check('Anonymous account requests redirect to existing sign-in', "Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>new URL(r.url).pathname==='/'))).then(x=>x.every(Boolean))", first)
             check('UI04A anonymous detail requests redirect before exposing the record',
                   "fetch(" + json.dumps(detail_url) + ").then(r=>new URL(r.url).pathname==='/')", first)
+            check('UI04B anonymous creation page redirects to existing authentication',
+                  "fetch(" + json.dumps(create_url) + ").then(r=>new URL(r.url).pathname==='/')", first)
             login(first, "ui01-empty")
             first.navigate(origin + "/app/")
             check("No-workspace page renders shell without creating data", "document.body.innerText.includes('No tracker yet') && document.querySelectorAll('#workspace-panel a').length===0 && !document.querySelector('a[href*=\"/app/w/\"]')", first)
@@ -724,6 +814,8 @@ def main():
                   json.dumps(pending['status'] == 200 and pending['body'].get('mfa_required') is True) + " && Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>new URL(r.url).pathname==='/'))).then(x=>x.every(Boolean))", guarded)
             check('UI04A pending MFA cannot read an owned detail page',
                   "fetch(" + json.dumps(mfa_info['mfa_detail_path']) + ").then(r=>new URL(r.url).pathname==='/')", guarded)
+            check('UI04B pending MFA cannot reach the creation form',
+                  "fetch(" + json.dumps(urlsplit(mfa_info['mfa_detail_path']).path.rsplit('/', 2)[0] + '/new/') + ").then(r=>new URL(r.url).pathname==='/')", guarded)
             verified = mfa_post('/api/auth/mfa/verify', {'code': mfa_info['recovery_code']})
             check('Existing MFA completion admits account pages',
                   json.dumps(verified['status'] == 200) + " && Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>r.status===200&&new URL(r.url).pathname===p))).then(x=>x.every(Boolean))", guarded)
@@ -784,6 +876,15 @@ def main():
                 check('UI04A zoom retains keyboard access to result navigation at width ' + str(width),
                       "document.activeElement.textContent==='List results'", zoomed)
                 shot(zoomed, 'ui04a-zoom200-' + str(width))
+                zoomed.navigate(create_url)
+                check('UI04B creation form fits at measured 200% zoom at width ' + str(width),
+                      "devicePixelRatio===2 && document.documentElement.scrollWidth<=innerWidth && !!document.querySelector('.creation-form')", zoomed)
+                zoomed.evaluate("document.querySelector('#id_company').focus()")
+                zoomed.key('Tab')
+                check('UI04B zoom preserves keyboard field order at width ' + str(width),
+                      "document.activeElement.id==='id_role_label'", zoomed)
+                shot(zoomed, 'ui04b-zoom200-' + str(width), full_page=True)
+                zoomed.navigate(detail_url)
             (artifacts / 'ui04a-zoom-measurements.json').write_text(json.dumps(zoom_measurements, indent=2))
 
             check("No uncaught JavaScript errors in enhanced fixture tabs", json.dumps(not any(b.exceptions for b in browsers)), first)

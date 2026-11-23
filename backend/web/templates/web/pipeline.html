@@ -6,6 +6,7 @@
 {% endblock %}
 {% block content %}
 <div><h1>Pipeline</h1><div class="sub">{{ shown_count }} of {{ total }} application{{ total|pluralize }} shown</div></div>
+<a class="btn new-application-link" href="{% url 'web:application-create' workspace.pk %}{% pipeline_query %}">New application</a>
 <div class="stats">
   {% for s in stats %}<div class="stat"><b>{{ s.count }}</b><span>{{ s.status }}</span></div>{% endfor %}
 </div>

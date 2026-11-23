@@ -1,0 +1,56 @@
+{% extends 'web/base.html' %}
+{% load gateway_forms web_ui %}
+{% block title %}{% if form.errors %}Review submission · {% elif duplicate_review %}Review matches · {% endif %}New application · JobTracker Hub{% endblock %}
+{% block content %}
+<div class="application-create">
+  <a class="detail-back" href="{{ return_href }}">← Back to applications</a>
+  <header><h1>New application</h1><p class="sub">{{ workspace.name }} · Create a separate application without changing existing records.</p></header>
+  {% if form.errors %}
+  <section class="creation-errors" role="alert" aria-labelledby="creation-errors-title" tabindex="-1" id="creation-errors" autofocus>
+    <h2 id="creation-errors-title">Review this submission</h2>
+    <ul>{% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
+    {% for field in form %}{% for error in field.errors %}<li>{% if not field.is_hidden %}<a href="#{{ field.id_for_label }}">{{ field.label }}: {{ error }}</a>{% else %}{{ error }}{% endif %}</li>{% endfor %}{% endfor %}</ul>
+  </section>
+  {% endif %}
+  {% if duplicate_review %}
+  <section class="card creation-duplicates" aria-labelledby="duplicate-title">
+    <h2 id="duplicate-title">Possible existing applications</h2>
+    <p>These records have the same company and job title. Nothing has been merged or created. Review them before creating a separate application.</p>
+    <ul>{% for candidate in candidates %}<li>
+      <strong>{{ candidate.company }}</strong> · {{ candidate.role_label|default:'No job title' }}
+      <span class="sub">{{ candidate.section }} · {{ candidate.status }}{% if candidate.date_applied %} · {{ candidate.date_applied }}{% endif %}{% if candidate.archived %} · Archived{% endif %}{% if candidate.effective_trashed %} · In Trash{% endif %}</span>
+      {% if candidate.section == 'applications' and not candidate.effective_trashed %}<a href="{% url 'web:application-detail' workspace.pk candidate.id %}{% pipeline_query selected=candidate.id %}">View existing application</a>{% endif %}
+    </li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+  {% if not unavailable_result %}
+  <form method="post" class="card creation-form" novalidate>
+    {% csrf_token %}{% gateway_context %}{{ form.request_key }}
+    {% if challenge %}<input type="hidden" name="challenge" value="{{ challenge }}">{% endif %}
+    {% if frozen %}
+      <h2>Submitted details</h2>
+      <dl class="application-facts creation-submitted">{% for field in form %}{% if not field.is_hidden %}
+        <div><dt>{{ field.label }}</dt><dd>{% if field.name == 'category_id' %}{{ form.cleaned_data.category_id|default:'No category' }}{% else %}{{ field.value|default:'Not specified' }}{% endif %}</dd></div>
+      {% endif %}{% endfor %}</dl>
+      {% for field in form %}{% if not field.is_hidden %}<input type="hidden" name="{{ field.name }}" value="{{ field.value|default_if_none:'' }}">{% endif %}{% endfor %}
+    {% else %}
+      {% for field in form %}{% if not field.is_hidden %}
+      <div class="creation-field">
+        <label for="{{ field.id_for_label }}">{{ field.label }}{% if field.name == 'company' %} <span class="sub">(required)</span>{% endif %}</label>
+        <p class="sub" id="{{ field.id_for_label }}_help">{% if field.name == 'company' %}Enter the company name. Up to 255 characters.{% elif field.name == 'role_label' %}Optional. Up to 255 characters.{% elif field.name == 'status' %}Optional. Automatic uses the existing evidence-based status rules. A chosen status is a manual override.{% else %}Optional. Only available categories in this workspace are listed.{% endif %}</p>
+        {{ field }}
+        <div class="creation-field-errors" id="{{ field.id_for_label }}_errors">{% for error in field.errors %}<p>{{ error }}</p>{% endfor %}</div>
+      </div>
+      {% endif %}{% endfor %}
+    {% endif %}
+    <div class="creation-actions">
+      {% if duplicate_review %}<button class="btn pri" name="action" value="confirm" type="submit">Create a separate application</button>
+      {% elif refresh_review %}<button class="btn pri" name="action" value="refresh" type="submit">Review matches again</button>
+      {% elif reconcile %}<button class="btn pri" name="action" value="reconcile" type="submit">Check this submission</button>
+      {% elif not frozen %}<button class="btn pri" name="action" value="create" type="submit">Create application</button>{% endif %}
+      <a class="btn" href="{{ return_href }}">Cancel</a>
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

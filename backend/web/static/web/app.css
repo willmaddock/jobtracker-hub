@@ -146,6 +146,22 @@ select{height:44px;background:var(--panel);color:var(--text);border:1px solid va
 @media(max-width:480px){.application-facts.dg{grid-template-columns:minmax(0,1fr)}.application-detail{gap:20px}}
 @media(max-width:800px){.detail-breadcrumbs li:first-child{display:none}.detail-breadcrumbs li:nth-child(2)::before{content:none}}
 
+.application-create{width:100%;max-width:800px;min-width:0;display:flex;flex-direction:column;gap:24px}
+.application-create h1{margin:0 0 8px}.application-create h2{font-size:19px;margin:0 0 12px}
+.application-create p{overflow-wrap:anywhere}
+.creation-form{display:flex;flex-direction:column;gap:24px}
+.creation-field{display:flex;flex-direction:column;gap:8px;min-width:0}
+.creation-field label{font-weight:650}.creation-field p{margin:0}
+.creation-field input,.creation-field select{width:100%;min-width:0;min-height:44px;padding:10px 12px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:16px}
+.creation-field [aria-invalid=true]{border-color:var(--rej-text)}
+.creation-field-errors{color:var(--rej-text)}.creation-field-errors:empty{display:none}
+.creation-errors{padding:20px;border:1px solid var(--rej-text);border-radius:10px;background:var(--panel);color:var(--rej-text);overflow-wrap:anywhere}
+.creation-errors ul{margin:0;padding-left:20px}.creation-errors a{text-underline-offset:3px}
+.creation-actions{display:flex;gap:12px;flex-wrap:wrap}.creation-actions .btn{white-space:normal;text-align:center;min-height:44px}
+.creation-duplicates li{margin-bottom:16px;overflow-wrap:anywhere}.creation-duplicates li span,.creation-duplicates li a{display:block}.creation-duplicates a{color:var(--accent-text);min-height:44px;padding:8px 0}
+.creation-submitted{display:grid;gap:16px}.creation-submitted input[type=hidden]{display:none}
+.new-application-link{align-self:flex-start}
+
 /* Kanban */
 .kb{display:grid;grid-template-columns:repeat(6,minmax(210px,1fr));gap:14px;overflow-x:auto;align-items:start}
 .col{background:var(--panel-hi);border:1px solid var(--border);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:120px}
