@@ -1,0 +1,24 @@
+{% extends 'web/base.html' %}
+{% block title %}{% if application %}{{ application.role_label|default:'Application detail' }} · {{ application.effective_company }}{% else %}Application unavailable{% endif %} · JobTracker Hub{% endblock %}
+{% block content %}
+<div class="application-detail">
+  <a class="detail-back" href="{{ return_href }}">← {{ return_label }}</a>
+  {% if application %}
+    <header class="application-heading">
+      <p class="eyebrow">{{ application.effective_company|default:'Company not provided' }}</p>
+      <h1>{{ application.role_label|default:'Application detail' }}</h1>
+      <p class="sub">Application overview · {{ workspace.name }}</p>
+    </header>
+    <nav class="tog detail-results-nav" aria-label="Application results">
+      <a href="{{ list_href }}">List results</a><a href="{{ kanban_href }}">Kanban results</a>
+    </nav>
+    {% include 'web/includes/application_summary.html' %}
+  {% else %}
+    <section class="card stack" aria-labelledby="unavailable-title">
+      <h1 id="unavailable-title">Application unavailable</h1>
+      <p>This application could not be found in this workspace. It may no longer be available.</p>
+      <p class="sub">Return to your results to choose another application.</p>
+    </section>
+  {% endif %}
+</div>
+{% endblock %}

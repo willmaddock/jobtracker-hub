@@ -122,6 +122,30 @@ select{height:44px;background:var(--panel);color:var(--text);border:1px solid va
 .actions form{display:flex;gap:10px;margin:0}
 .title{font-size:24px;font-weight:700;margin:6px 0}
 
+/* Read-only application detail; shared with the Pipeline summary. */
+.application-detail{width:100%;max-width:1120px;min-width:0;display:flex;flex-direction:column;gap:24px}
+.application-heading h1{margin:8px 0;overflow-wrap:anywhere}
+.application-heading p{margin:0;overflow-wrap:anywhere}
+.detail-back{align-self:flex-start;min-height:44px;display:inline-flex;align-items:center;color:var(--accent-text);text-underline-offset:4px;overflow-wrap:anywhere}
+.detail-results-nav{align-self:flex-start}
+.detail-breadcrumbs li:last-child{flex:1}
+.detail-breadcrumbs .breadcrumb-current{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.application-facts{margin:0}
+.application-facts dt{font-size:12px;color:var(--soft);margin-bottom:6px;letter-spacing:.04em;text-transform:uppercase}
+.application-facts dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.application-facts .pill{float:none;display:inline-block;font-size:12px;letter-spacing:normal;text-transform:none;margin:0;color:var(--accent-text)}
+.application-facts .pill.rejected{color:var(--rej-text)}
+.status-origin{display:block;color:var(--soft);font-size:13px;font-weight:400;margin-top:4px}
+.application-section-title{font-size:18px;line-height:1.4;margin:0 0 12px}
+.application-summary .tl li{align-items:flex-start;overflow-wrap:anywhere}
+.application-summary .tl i{margin-top:8px}
+.application-notes{white-space:pre-wrap;overflow-wrap:anywhere}
+.application-archive-note{padding:12px 16px;margin:0;background:var(--panel-hi);border:1px solid var(--border);border-radius:8px;color:var(--text-2)}
+.application-detail-link{color:var(--accent-text);text-underline-offset:3px;font-size:14px;min-height:44px;display:inline-flex;align-items:center}
+.kc .application-detail-link{display:inline-flex;flex-direction:row;align-self:flex-start;text-decoration:underline;margin-top:4px}
+@media(max-width:480px){.application-facts.dg{grid-template-columns:minmax(0,1fr)}.application-detail{gap:20px}}
+@media(max-width:800px){.detail-breadcrumbs li:first-child{display:none}.detail-breadcrumbs li:nth-child(2)::before{content:none}}
+
 /* Kanban */
 .kb{display:grid;grid-template-columns:repeat(6,minmax(210px,1fr));gap:14px;overflow-x:auto;align-items:start}
 .col{background:var(--panel-hi);border:1px solid var(--border);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:120px}

@@ -1,5 +1,5 @@
 {% extends "web/base.html" %}
-{% load gateway_forms %}
+{% load gateway_forms web_ui %}
 {% block title %}Pipeline · JobTracker Hub{% endblock %}
 {% block topbar %}
 {% include 'web/includes/header.html' with shell_search=True %}
@@ -21,6 +21,7 @@
         {% for a in col.cards %}
           <div class="kc" draggable="true" data-id="{{ a.id }}" data-status="{{ a.effective_status }}">
             <a href="{{ a.href }}"><b>{{ a.effective_company }}</b><small>{{ a.role_label }}</small>{% if a.activity_label %}<small>{{ a.activity_label }}</small>{% endif %}</a>
+            <a class="application-detail-link" href="{% url 'web:application-detail' workspace.pk a.id %}{% pipeline_query selected=a.id %}" aria-label="View full application for {{ a.effective_company }} · {{ a.role_label }}">View full application</a>
             <form method="post" action="{% url 'web:application-action' workspace.pk a.id 'status' %}">{% csrf_token %}{% gateway_context %}
               <input type="hidden" name="next" value="{{ back }}"><input type="hidden" name="status" value="">
               <select name="status_move" aria-label="Move {{ a.effective_company }}">
@@ -62,24 +63,8 @@
           <form method="post" action="{% url 'web:application-action' workspace.pk selected.id 'reset-clock' %}">{% csrf_token %}{% gateway_context %}<input type="hidden" name="next" value="{{ back }}"><button class="btn" type="submit" title="Keeps date applied as-is and resets the days-quiet countdown to 0.">Reset Activity Clock</button></form>
         </div>
       </div>
-      <div class="eyebrow soft">Application detail</div>
-      <div class="card stack" style="gap:20px">
-        <div class="dg">
-          <div><span>Company</span><b>{{ selected.effective_company }}</b></div>
-          <div><span>Job title</span><b>{{ selected.role_label }}</b></div>
-          <div><span>Status</span><b>{{ selected.effective_status }}</b></div>
-          <div><span>Date applied</span><b>{{ selected.date_applied|date:"Y-m-d"|default:"unknown" }}</b></div>
-          <div><span>Days since {{ selected.activity_reference_label }}</span><b>{% if selected.days_since_activity is not None %}{{ selected.days_since_activity }}d{% else %}unknown{% endif %}</b></div>
-        </div>
-        {% if selected.next_action %}<div class="dg"><div><span>Next action</span><b>{{ selected.next_action }}{% if selected.next_action_date %} · {{ selected.next_action_date|date:"Y-m-d" }}{% endif %}</b></div></div>{% endif %}
-        <div>
-          <div class="eyebrow soft" style="margin-bottom:10px">Timeline</div>
-          {% if selected.history %}
-          <ul class="tl">{% for h in selected.history %}<li><i></i><span><b>{{ h.status|capfirst }}</b> — {{ h.source }}, {{ h.changed_at|date:"Y-m-d" }}</span></li>{% endfor %}</ul>
-          {% else %}<div class="sub">No status changes recorded yet.</div>{% endif %}
-        </div>
-        {% if selected.notes %}<div><div class="eyebrow soft" style="margin-bottom:6px">Notes</div><div style="white-space:pre-wrap">{{ selected.notes }}</div></div>{% endif %}
-      </div>
+      <a class="btn application-detail-link" href="{% url 'web:application-detail' workspace.pk selected.id %}{% pipeline_query selected=selected.id %}" aria-label="View full application for {{ selected.effective_company }} · {{ selected.role_label }}">View full application</a>
+      {% include 'web/includes/application_summary.html' with application=selected %}
     </div>
     {% endif %}
   </div>

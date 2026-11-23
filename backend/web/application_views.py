@@ -1,0 +1,51 @@
+"""Read-only application presentation using the existing Pipeline projection."""
+from django.contrib.auth.decorators import login_required
+from django.http import Http404
+from django.shortcuts import get_object_or_404, render
+from django.urls import reverse
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_safe
+
+from applications.models import Application
+from core.services import load_applications
+
+from .query_state import PipelineQuery
+from .views import _activity_labels, _owned_workspace, _shell
+
+
+@login_required
+@require_safe
+@never_cache
+def detail(request, workspace_id, application_id):
+    workspace = _owned_workspace(request, workspace_id)
+    queryset = Application.objects.live().filter(workspace=workspace, section="applications")
+    state = PipelineQuery.parse(request.GET)
+    context = _shell(request, workspace, "pipeline")
+    try:
+        application = get_object_or_404(queryset, pk=application_id)
+        rows = load_applications(queryset.filter(pk=application.pk))
+        if not rows:  # The record may have moved to Trash since the first read.
+            raise Http404
+    except Http404:
+        # Missing, trashed and foreign records have the same non-disclosing state.
+        application = None
+        state = state.updated(selected=None)
+    else:
+        row = rows[0]
+        _activity_labels(row)
+        row["history"] = list(application.status_history.order_by("-changed_at", "-id"))
+        application = row
+        # The authorized route identifies this record, never a supplied selection.
+        state = state.updated(selected=application["id"])
+
+    pipeline = reverse("web:pipeline", args=[workspace.pk])
+    context.update(
+        application_detail=True,
+        application=application,
+        query_state=state,
+        return_href=pipeline + state.url(),
+        return_label="Back to Kanban" if state.view == "kanban" else "Back to applications",
+        list_href=pipeline + state.url(view="list"),
+        kanban_href=pipeline + state.url(view="kanban"),
+    )
+    return render(request, "web/applications/detail.html", context, status=200 if application else 404)

@@ -1,8 +1,11 @@
-<nav class="breadcrumbs" aria-label="Breadcrumb">
+<nav class="breadcrumbs{% if application_detail %} detail-breadcrumbs{% endif %}" aria-label="Breadcrumb">
   <ol>
     {% if workspace %}
       <li><a href="{% url 'web:pipeline' workspace.pk %}" title="{{ workspace.name }}">{{ workspace.name }}</a></li>
-      <li aria-current="page">Applications</li>
+      {% if application_detail %}
+        <li><a href="{{ return_href }}">Applications</a></li>
+        <li aria-current="page"><span class="breadcrumb-current">Application detail</span></li>
+      {% else %}<li aria-current="page">Applications</li>{% endif %}
     {% else %}<li aria-current="page">Workspaces</li>{% endif %}
   </ol>
 </nav>

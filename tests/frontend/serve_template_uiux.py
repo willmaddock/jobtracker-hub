@@ -5,6 +5,7 @@ exist only in this test process; product routes/views are included unchanged.
 """
 import argparse
 from datetime import timedelta
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -59,7 +60,7 @@ def main():
         from django.urls import include, path
         from django.utils import timezone
         from accounts.models import User, Workspace
-        from applications.models import Application, Override
+        from applications.models import Application, Override, StatusHistory
 
         call_command("migrate", verbosity=0)  # only the new temporary fixture DB
         owner = User.objects.create_user("ui01-demo", password="disposable-ui01-password",
@@ -88,8 +89,9 @@ def main():
             apps.append(app)
         Application.objects.create(workspace=second, section="applications", company="SECOND WORKSPACE ONLY",
                                    role_label="Independent role", status="applied")
-        Application.objects.create(workspace=private, section="applications", company="PRIVATE EXCLUDED COMPANY",
-                                   role_label="Private role", status="applied")
+        private_application = Application.objects.create(
+            workspace=private, section="applications", company="PRIVATE EXCLUDED COMPANY",
+            role_label="Private role", status="applied")
         query_workspace = Workspace.objects.create(owner=owner, name="Query & filter regression")
         empty_workspace = Workspace.objects.create(owner=owner, name="Empty fixture workspace")
         archived_workspace = Workspace.objects.create(owner=owner, name="Archived fixture workspace")
@@ -108,6 +110,23 @@ def main():
         archived_app = Application.objects.create(workspace=archived_workspace, section="applications",
                                                   company="Archived fixture company", role_label="Analyst", status="applied")
         Override.objects.create(application=archived_app, archived=True)
+        detail_workspace = Workspace.objects.create(owner=owner, name="Application detail & evidence")
+        detail_app = Application.objects.create(
+            workspace=detail_workspace, section="applications", company=query_term,
+            role_label="Senior Research Analyst — Applications Platform", status="applied")
+        Override.objects.create(
+            application=detail_app, manual_status="ghosted", archived=True, date_applied_mode="manual",
+            date_applied=today-timedelta(days=12), activity_override=today,
+            next_action="Contact the recruiter", next_action_date=today+timedelta(days=2),
+            notes="Synthetic notes, line one.\n<script>Never execute detail notes</script>\nSecond line.")
+        for index in range(10):
+            StatusHistory.objects.create(application=detail_app, status="applied",
+                                         source=f"fixture-event-{index}",
+                                         changed_at=timezone.now()-timedelta(days=10-index))
+        sparse_app = Application.objects.create(workspace=detail_workspace, section="applications",
+                                                company="Minimal application", role_label="", status="unknown")
+        trashed_app = Application.objects.create(workspace=detail_workspace, section="applications",
+                                                 company="TRASHED DETAIL EXCLUDED", trashed_at=timezone.now())
         mfa_info = {}
         if args.mfa_required:
             from accounts import mfa, totp
@@ -116,8 +135,12 @@ def main():
             secret, _ = mfa.begin_enrollment(enrolled)
             past = time.time() - 90
             codes = mfa.confirm_enrollment(enrolled, totp.totp_at(secret, past), now=past)
+            enrolled_workspace = Workspace.objects.create(owner=enrolled, name="Verified detail workspace")
+            enrolled_app = Application.objects.create(workspace=enrolled_workspace, section="applications",
+                                                       company="VERIFIED DETAIL ONLY", role_label="Verified analyst")
             # Synthetic credentials only, consumed by the isolated browser runner.
-            mfa_info = {"mfa_user": enrolled.username, "recovery_code": codes[0]}
+            mfa_info = {"mfa_user": enrolled.username, "recovery_code": codes[0],
+                        "mfa_detail_path": f"/app/w/{enrolled_workspace.pk}/applications/{enrolled_app.pk}/"}
 
         @login_required
         def state(request):
@@ -128,7 +151,10 @@ def main():
                              "manual_status": override.manual_status if override else None,
                              "next_action": override.next_action if override else None,
                              "activity_override": str(override.activity_override) if override else None})
-            return JsonResponse({"applications": rows})
+            domain = {model._meta.label: list(model.objects.order_by("pk").values())
+                      for model in [Application, Override, StatusHistory, Workspace]}
+            fingerprint = hashlib.sha256(json.dumps(domain, sort_keys=True, default=str).encode()).hexdigest()
+            return JsonResponse({"applications": rows, "domain_fingerprint": fingerprint})
 
         @login_required
         def feedback(request):
@@ -142,7 +168,10 @@ def main():
                                  "owned_workspace_count": owner.workspaces.count(),
                                  "query_workspace": query_workspace.pk, "query_apps": [a.pk for a in query_apps],
                                  "query_term": query_term, "empty_workspace": empty_workspace.pk,
-                                 "archived_workspace": archived_workspace.pk, **mfa_info})
+                                 "archived_workspace": archived_workspace.pk,
+                                 "detail_workspace": detail_workspace.pk, "detail_app": detail_app.pk,
+                                 "sparse_app": sparse_app.pk, "trashed_detail_app": trashed_app.pk,
+                                 "foreign_app": private_application.pk, **mfa_info})
 
         # Declared after settings/setup, and exposed only by this loopback fixture.
         globals()["urlpatterns"] = [

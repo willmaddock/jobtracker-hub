@@ -1,0 +1,22 @@
+<div class="card stack application-summary">
+  <dl class="dg application-facts">
+    <div><dt>Company</dt><dd>{{ application.effective_company|default:'Not provided' }}</dd></div>
+    <div><dt>Job title</dt><dd>{{ application.role_label|default:'Not provided' }}</dd></div>
+    <div><dt>Status</dt><dd>{% include 'web/includes/application_status.html' with status=application.effective_status %}<small class="status-origin">{% if application.manual_status %}Manual override{% else %}Automatic{% endif %}</small></dd></div>
+    <div><dt>Date applied</dt><dd>{{ application.date_applied|date:'Y-m-d'|default:'Unknown' }}</dd></div>
+    <div><dt>Days since {{ application.activity_reference_label }}</dt><dd>{% if application.days_since_activity is not None %}{{ application.days_since_activity }}d{% else %}Unknown{% endif %}</dd></div>
+    {% if application.activity_override %}<div><dt>Activity reset</dt><dd>{{ application.activity_override|date:'Y-m-d' }}</dd></div>{% endif %}
+    {% if application.next_action or application.next_action_date %}<div><dt>Next action</dt><dd>{{ application.next_action|default:'Not specified' }}{% if application.next_action_date %}<small class="status-origin">{{ application.next_action_date|date:'Y-m-d' }}</small>{% endif %}</dd></div>{% endif %}
+  </dl>
+  {% if application.archived %}<p class="application-archive-note">Archived application. Archive is separate from application status.</p>{% endif %}
+  <section aria-label="Status history">
+    <h2 class="application-section-title">Status history</h2>
+    {% if application.history %}
+      <ol class="tl">{% for event in application.history %}<li><i aria-hidden="true"></i><span><strong>{{ event.status|capfirst }}</strong> — {{ event.source }}, <time datetime="{{ event.changed_at|date:'c' }}">{{ event.changed_at|date:'Y-m-d' }}</time></span></li>{% endfor %}</ol>
+    {% else %}<p class="sub">No status changes recorded yet.</p>{% endif %}
+  </section>
+  <section aria-label="Application notes">
+    <h2 class="application-section-title">Notes</h2>
+    {% if application.notes %}<div class="application-notes">{{ application.notes }}</div>{% else %}<p class="sub">No notes have been added.</p>{% endif %}
+  </section>
+</div>

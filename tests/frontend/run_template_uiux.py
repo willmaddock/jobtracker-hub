@@ -7,6 +7,7 @@ import argparse
 import base64
 from contextlib import ExitStack
 import json
+import math
 import os
 from pathlib import Path
 import socket
@@ -137,13 +138,18 @@ def main():
         if not passed:
             raise AssertionError(name)
 
-    def shot(browser, name, required=None):
+    def shot(browser, name, required=None, full_page=False):
         browser.command('Page.bringToFront')
         browser.wait("!document.querySelector('script[data-private-actor]') || document.documentElement.hasAttribute('data-private-ready')")
         if required:
             browser.wait(required)
             check(name + " required capture state is visible", required, browser)
-        data = browser.command("Page.captureScreenshot", {"format": "png"})["data"]
+        options = {"format": "png"}
+        if full_page:
+            size = browser.command('Page.getLayoutMetrics')['cssContentSize']
+            options.update(captureBeyondViewport=True,
+                           clip={"x": 0, "y": 0, "width": size['width'], "height": size['height'], "scale": 1})
+        data = browser.command("Page.captureScreenshot", options)["data"]
         (artifacts / (name + ".png")).write_bytes(base64.b64decode(data))
 
     account_open = """(()=>{
@@ -229,9 +235,9 @@ def main():
                 time.sleep(.1)
             port = int((profile / "DevToolsActivePort").read_text().splitlines()[0])
 
-            def tab():
+            def tab(debug_port=None):
                 target = json.load(urllib.request.urlopen(urllib.request.Request(
-                    f"http://127.0.0.1:{port}/json/new?about:blank", method="PUT")))
+                    f"http://127.0.0.1:{debug_port or port}/json/new?about:blank", method="PUT")))
                 browser = CDP(target["webSocketDebuggerUrl"])
                 browsers.append(browser)
                 browser.command("Page.enable")
@@ -464,7 +470,7 @@ def main():
             for invalid in ("bogus", "-1", "0", "999999999999999999999999", str(info['applications'][0])):
                 first.navigate(query_url + "?" + urlencode({"view": "kanban", "selected": invalid}))
                 check("Invalid or other-workspace selection is removed from generated state: " + invalid,
-                      "!document.querySelector('.search input[name=selected]') && [...document.querySelectorAll('.kc a')].every(a=>new URL(a.href).pathname===location.pathname) && !document.querySelector('.stack')", first)
+                      "!document.querySelector('.search input[name=selected]') && [...document.querySelectorAll('.kc a:not(.application-detail-link)')].every(a=>new URL(a.href).pathname===location.pathname) && [...document.querySelectorAll('.kc .application-detail-link')].every(a=>{const card=a.closest('.kc'),u=new URL(a.href);return u.pathname==='/app/w/" + str(info['query_workspace']) + "/applications/'+card.dataset.id+'/' && u.searchParams.get('selected')===card.dataset.id}) && !document.querySelector('.stack')", first)
                 first.click('.tog a:not(.on)')
                 first.wait("document.readyState==='complete' && !!document.querySelector('.split')")
                 check("Invalid selection safely falls back to an available List row: " + invalid,
@@ -491,6 +497,7 @@ def main():
             first.click('[data-theme-set="dark"]')
             first.key("Escape")
 
+            outside_before = first.evaluate("fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.applications.filter(a=>a.workspace!==" + str(info['workspace']) + "))")
             first.navigate(url + "?q=Northstar&sort=company")
             check("Existing search and sort still select expected application", "document.querySelectorAll('.row').length===1 && document.querySelector('#search-input').value==='Northstar' && document.querySelector('#sort-select').value==='company'", first)
             first.evaluate("(()=>{let s=document.querySelector('.actions select[name=status]');s.value='interviewing';s.dispatchEvent(new Event('change',{bubbles:true}))})()")
@@ -513,13 +520,89 @@ def main():
                 first.wait("document.documentElement.dataset.theme===" + json.dumps(theme))
                 kanban_contrast(first, theme)
                 shot(first, "desktop-" + theme + "-kanban")
-            check("Pipeline actions do not affect another workspace", "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.applications.filter(a=>a.workspace!==" + str(info["workspace"]) + ").every(a=>!a.next_action&&!a.manual_status))", first)
+            check("Pipeline actions do not affect another workspace", "fetch('/__fixture/state/').then(r=>r.json()).then(x=>JSON.stringify(x.applications.filter(a=>a.workspace!==" + str(info["workspace"]) + "))===" + json.dumps(json.dumps(outside_before, separators=(',', ':'))) + ")", first)
             viewport(first, 390, 844)
             check("Kanban overflow stays inside board on mobile", "document.documentElement.scrollWidth<=innerWidth && document.querySelector('.kb').scrollWidth>document.querySelector('.kb').clientWidth", first)
             shot(first, "mobile-kanban")
             first.command("Page.navigate", {"url": origin + "/__fixture/feedback/"})
             first.wait("document.readyState==='complete' && !!document.querySelector('[role=alert]')")
             check("Feedback is announced and escaped", "document.querySelector('[role=alert]').textContent.includes('<script>') && !document.querySelector('.shell-messages script') && !!document.querySelector('.shell-message[role=status]')", first)
+
+            # UI-04A: existing production reads against disposable detail fixtures.
+            detail_root = origin + f"/app/w/{info['detail_workspace']}/applications/"
+            detail_params = {"view": 'kanban', "sort": 'quiet', "q": info['query_term'],
+                             "status": ['ghosted', 'applied'], "archived": '1',
+                             "selected": info['detail_app']}
+            detail_query = urlencode(detail_params, doseq=True)
+            detail_url = detail_root + f"{info['detail_app']}/?" + detail_query
+            detail_results = origin + f"/app/w/{info['detail_workspace']}/pipeline/?" + detail_query
+            domain_before = first.evaluate("fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint)")
+            viewport(first, 1440)
+            first.navigate(detail_results)
+            first.evaluate("document.querySelector('.application-detail-link').focus()")
+            first.key('Enter')
+            first.wait("location.href===" + json.dumps(detail_url))
+            check('UI04A keyboard opens full detail from Kanban',
+                  "!!document.querySelector('.application-detail') && !document.querySelector('.kb') && document.querySelector('h1').textContent.includes('Senior Research Analyst')", first)
+            check('UI04A notes/history are complete, escaped and use the existing status projection',
+                  "document.querySelectorAll('.application-summary .tl li').length===10 && document.querySelector('.application-notes').textContent.includes('<script>') && !document.querySelector('.application-notes script') && document.querySelector('.status-origin').textContent==='Manual override' && document.querySelector('.application-summary .pill').textContent==='Ghosted' && !!document.querySelector('.application-archive-note')", first)
+            check('UI04A back and breadcrumb retain the original encoded query state',
+                  "document.querySelector('.detail-back').href===" + json.dumps(detail_results) + " && [...document.querySelectorAll('.breadcrumbs a')].some(a=>a.textContent==='Applications'&&a.href===" + json.dumps(detail_results) + ")", first)
+            check('UI04A only the existing account sign-out form is present',
+                  "document.querySelectorAll('form').length===1 && document.querySelector('form').action.endsWith('/app/sign-out/') && !document.querySelector('select[name=status],input[name=notes],button[data-action=edit]')", first)
+            for theme in ['light', 'dark']:
+                first.click('#account-trigger')
+                first.click(f'[data-theme-set="{theme}"]')
+                first.key('Escape')
+                check('UI04A detail theme and account Escape/focus: ' + theme,
+                      "document.documentElement.dataset.theme===" + json.dumps(theme) + " && document.activeElement.id==='account-trigger'", first)
+                shot(first, 'ui04a-desktop-' + theme, full_page=True)
+            first.evaluate("document.querySelector('.detail-back').focus()")
+            first.key('Tab')
+            check('UI04A keyboard reaches List results with a visible focus outline',
+                  "document.activeElement.textContent==='List results' && getComputedStyle(document.activeElement).outlineStyle==='solid'", first)
+            first.key('Enter')
+            first.wait("document.readyState==='complete' && !!document.querySelector('.split')")
+            query_check('UI04A detail-to-List retains search, repeated statuses, sort and archive',
+                        q=info['query_term'], statuses=['ghosted', 'applied'], view='list',
+                        sort='quiet', selected=info['detail_app'])
+            first.click('.application-detail-link')
+            first.wait("!!document.querySelector('.application-detail')")
+            check('UI04A List entry retains List return context',
+                  "new URL(document.querySelector('.detail-back').href).searchParams.get('view')==='list'", first)
+            for width in [390, 320]:
+                viewport(first, width, 844)
+                check('UI04A narrow detail layout fits ' + str(width),
+                      "document.documentElement.scrollWidth<=innerWidth && document.querySelector('.application-facts').getBoundingClientRect().right<=innerWidth", first)
+                check('UI04A narrow breadcrumbs stay clear of the account control at ' + str(width),
+                      "(()=>{const a=document.querySelector('#account-trigger').getBoundingClientRect(),b=document.querySelector('.breadcrumb-current').getBoundingClientRect();return b.right<a.left&&b.left>=0})()", first)
+                first.click('#mobile-nav-toggle')
+                first.key('Escape')
+                check('UI04A mobile drawer restores header focus at ' + str(width),
+                      "document.activeElement.id==='mobile-nav-toggle' && !document.querySelector('#app-main').inert", first)
+                shot(first, 'ui04a-mobile-dark-' + str(width), full_page=True)
+            first.click('#account-trigger')
+            first.click('[data-theme-set=light]')
+            first.key('Escape')
+            shot(first, 'ui04a-mobile-light', full_page=True)
+            first.evaluate("document.querySelector('h1').textContent='LongRole'.repeat(80)")
+            check('UI04A long unbroken role cannot widen the page',
+                  "document.documentElement.scrollWidth<=innerWidth", first)
+            first.navigate(detail_root + str(info['sparse_app']) + '/')
+            check('UI04A absent notes, history and dates have honest empty states',
+                  "document.body.innerText.includes('No notes have been added.') && document.body.innerText.includes('No status changes recorded yet.') && document.querySelector('.application-facts').textContent.includes('Unknown')", first)
+            for record in [info['foreign_app'], info['trashed_detail_app'], 999999]:
+                first.navigate(detail_root + str(record) + '/')
+                check('UI04A missing/foreign/trashed records return a non-disclosing 404: ' + str(record),
+                      "fetch(location.href).then(r=>r.status===404 && document.querySelector('h1').textContent==='Application unavailable' && !document.body.innerText.includes('PRIVATE EXCLUDED COMPANY') && !document.body.innerText.includes('TRASHED DETAIL EXCLUDED'))", first)
+            shot(first, 'ui04a-unavailable')
+            first.navigate(detail_url + '&selected=' + str(info['foreign_app']))
+            check('UI04A foreign selected parameter cannot replace the owned route',
+                  "new URL(document.querySelector('.detail-back').href).searchParams.get('selected')===" + json.dumps(str(info['detail_app'])) + " && !document.body.innerText.includes('PRIVATE EXCLUDED COMPANY')", first)
+            check('UI04A detail and missing-record reads preserve all domain state',
+                  "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint===" + json.dumps(domain_before) + ")", first)
+            viewport(first, 1440)
+            first.navigate(url)
 
             profile_url = origin + f"/app/account/profile/?workspace={info['workspace']}"
             preferences_url = origin + f"/app/account/preferences/?workspace={info['workspace']}"
@@ -606,6 +689,9 @@ def main():
             check("Private shell fails closed without JavaScript", "getComputedStyle(document.querySelector('.shell')).display==='none' && document.querySelector('#private-history-status').innerText.includes('Enable JavaScript')", no_script, concealed=True)
             no_script.navigate(preferences_url)
             check('Preferences honestly explains JavaScript requirement without a write action', "document.body.innerText.includes('Enable JavaScript') && getComputedStyle(document.querySelector('.shell')).display==='none' && document.querySelectorAll('form').length===1", no_script, concealed=True)
+            no_script.navigate(detail_url)
+            check('UI04A detail retains default private concealment without JavaScript',
+                  "getComputedStyle(document.querySelector('.shell')).display==='none' && !!document.querySelector('#private-history-status')", no_script, concealed=True)
 
             check("Sign out without CSRF is still rejected", "fetch('/app/sign-out/',{method:'POST'}).then(r=>r.status===403)", first)
             first.click("#account-trigger")
@@ -613,6 +699,8 @@ def main():
             first.wait("location.pathname==='/' && document.body.innerText.includes('signed-out fixture')")
             check("Existing account sign-out ends the session", "fetch('/app/').then(r=>r.url.endsWith('/?next=/app/'))", first)
             check('Anonymous account requests redirect to existing sign-in', "Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>new URL(r.url).pathname==='/'))).then(x=>x.every(Boolean))", first)
+            check('UI04A anonymous detail requests redirect before exposing the record',
+                  "fetch(" + json.dumps(detail_url) + ").then(r=>new URL(r.url).pathname==='/')", first)
             login(first, "ui01-empty")
             first.navigate(origin + "/app/")
             check("No-workspace page renders shell without creating data", "document.body.innerText.includes('No tracker yet') && document.querySelectorAll('#workspace-panel a').length===0 && !document.querySelector('a[href*=\"/app/w/\"]')", first)
@@ -634,13 +722,70 @@ def main():
             pending = mfa_post('/api/auth/login', {'username': mfa_info['mfa_user'], 'password': 'disposable-ui01-password'})
             check('Existing second-factor flow leaves account pages inaccessible',
                   json.dumps(pending['status'] == 200 and pending['body'].get('mfa_required') is True) + " && Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>new URL(r.url).pathname==='/'))).then(x=>x.every(Boolean))", guarded)
+            check('UI04A pending MFA cannot read an owned detail page',
+                  "fetch(" + json.dumps(mfa_info['mfa_detail_path']) + ").then(r=>new URL(r.url).pathname==='/')", guarded)
             verified = mfa_post('/api/auth/mfa/verify', {'code': mfa_info['recovery_code']})
             check('Existing MFA completion admits account pages',
                   json.dumps(verified['status'] == 200) + " && Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>r.status===200&&new URL(r.url).pathname===p))).then(x=>x.every(Boolean))", guarded)
+            check('UI04A verified session can read its owned detail page',
+                  "fetch(" + json.dumps(mfa_info['mfa_detail_path']) + ").then(async r=>r.status===200&&(await r.text()).includes('VERIFIED DETAIL ONLY'))", guarded)
             mfa_post('/api/auth/logout', {})
             enrollment = mfa_post('/api/auth/login', {'username': 'ui01-demo', 'password': 'disposable-ui01-password'})
             check('Enrollment-required session cannot read account pages',
                   json.dumps(enrollment['status'] == 200 and enrollment['body'].get('mfa_enrollment_required') is True) + " && Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>new URL(r.url).pathname==='/'))).then(x=>x.every(Boolean))", guarded)
+            check('UI04A enrollment-required session cannot read application details',
+                  "fetch(" + json.dumps(urlsplit(detail_url).path) + ").then(r=>new URL(r.url).pathname==='/')", guarded)
+            # A separate, temporary browser profile exercises genuine browser zoom,
+            # rather than substituting pinch scaling or a narrow viewport.
+            zoom_profile = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix='jth-ui04a-zoom-')))
+            (zoom_profile / 'Default').mkdir()
+            (zoom_profile / 'Default' / 'Preferences').write_text(json.dumps({
+                'partition': {'default_zoom_level': {'x': math.log(2) / math.log(1.2)}}}))
+            zoom_log = open(artifacts / 'ui04a-zoom-chrome.log', 'wb')
+            handles.append(zoom_log)
+            zoom_chrome = subprocess.Popen([
+                args.chrome, '--headless=new', '--disable-gpu', '--no-first-run',
+                '--no-default-browser-check', '--disable-background-networking', '--disable-sync',
+                '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+                '--remote-debugging-port=0', '--user-data-dir=' + str(zoom_profile), 'about:blank'],
+                stdout=zoom_log, stderr=zoom_log)
+            processes.append(zoom_chrome)
+            def stop_zoom_chrome():
+                zoom_chrome.terminate()
+                try:
+                    zoom_chrome.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    zoom_chrome.kill()
+                    zoom_chrome.wait()
+            cleanup.callback(stop_zoom_chrome)
+            deadline = time.monotonic() + 15
+            while not (zoom_profile / 'DevToolsActivePort').exists():
+                if zoom_chrome.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError('Isolated zoom browser startup failed')
+                time.sleep(.05)
+            zoom_port = int((zoom_profile / 'DevToolsActivePort').read_text().splitlines()[0])
+            zoomed = tab(zoom_port)
+            login(zoomed)
+            zoomed.navigate(detail_url)
+            zoom_measurements = []
+            for width in [1440, 780, 640]:
+                zoomed.command('Emulation.setDeviceMetricsOverride', {
+                    'width': width, 'height': 1688, 'deviceScaleFactor': 1, 'mobile': False})
+                zoomed.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+                measured = zoomed.evaluate("({innerWidth, dpr:devicePixelRatio, scale:visualViewport.scale, scrollWidth:document.documentElement.scrollWidth})")
+                zoom_measurements.append(measured)
+                check('UI04A actual 200% browser zoom is measured at width ' + str(width),
+                      json.dumps(measured['dpr'] == 2 and measured['scale'] == 1
+                                 and abs(measured['innerWidth'] - width/2) <= 1), zoomed)
+                check('UI04A zoomed content stays inside the viewport at width ' + str(width),
+                      json.dumps(measured['scrollWidth'] <= measured['innerWidth']), zoomed)
+                zoomed.evaluate("document.querySelector('.detail-back').focus()")
+                zoomed.key('Tab')
+                check('UI04A zoom retains keyboard access to result navigation at width ' + str(width),
+                      "document.activeElement.textContent==='List results'", zoomed)
+                shot(zoomed, 'ui04a-zoom200-' + str(width))
+            (artifacts / 'ui04a-zoom-measurements.json').write_text(json.dumps(zoom_measurements, indent=2))
+
             check("No uncaught JavaScript errors in enhanced fixture tabs", json.dumps(not any(b.exceptions for b in browsers)), first)
             print(f"TOTAL {len(results)} PASS {sum(r['passed'] for r in results)}", flush=True)
     finally:
