@@ -41,7 +41,7 @@ class ApplicationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Application
         fields = [
-            "id", "portable_id", "workspace", "section", "company", "role_label", "source_relpath",
+            "id", "portable_id", "workspace", "section", "company", "role_label", "source_relpath", "edit_revision",
             "status", "effective_status", "last_activity", "first_activity",
             "first_activity_date", "last_activity_date", "activity_provenance",
             "automatic_date_applied", "effective_date_applied", "date_candidate",
@@ -100,6 +100,16 @@ class ImmutableIdentityInput(serializers.Serializer):
         return super().validate(attrs)
 
 
+class EditRevisionField(serializers.IntegerField):
+    def __init__(self, **kwargs):
+        super().__init__(min_value=0, max_value=2**63-2, **kwargs)
+
+    def to_internal_value(self, data):
+        if isinstance(data, bool):
+            raise serializers.ValidationError("Expected an integer revision, not a boolean.")
+        return super().to_internal_value(data)
+
+
 class OverrideWriteSerializer(ImmutableIdentityInput):
     """POST /api/applications/{id}/override body. Every field left
     deliberately without a `default=` (reset_status is the one
@@ -109,6 +119,7 @@ class OverrideWriteSerializer(ImmutableIdentityInput):
     needs to tell "not sent" apart from "sent as null/blank".
     """
 
+    expected_revision = EditRevisionField(required=False)
     manual_status = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     reset_status = serializers.BooleanField(required=False, default=False)
     notes = serializers.CharField(required=False, allow_null=True, allow_blank=True)
@@ -132,6 +143,8 @@ class BulkOverrideWriteSerializer(ImmutableIdentityInput):
     """
 
     item_ids = serializers.ListField(child=serializers.IntegerField(), allow_empty=False, max_length=1000)
+    expected_revisions = serializers.DictField(
+        child=EditRevisionField(), required=False)
     manual_status = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     reset_status = serializers.BooleanField(required=False, default=False)
     archived = serializers.BooleanField(required=False, allow_null=True)
@@ -139,6 +152,14 @@ class BulkOverrideWriteSerializer(ImmutableIdentityInput):
     next_action = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     next_action_date = serializers.DateField(required=False, allow_null=True)
     activity_override = serializers.DateField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if "expected_revision" in self.initial_data:
+            raise serializers.ValidationError({"expected_revision": "Use expected_revisions keyed by application ID for bulk edits."})
+        if "expected_revisions" in attrs and set(attrs["expected_revisions"]) != {str(pk) for pk in attrs["item_ids"]}:
+            raise serializers.ValidationError({"expected_revisions": "Supply exactly one revision for each selected application ID."})
+        return attrs
 
 
 class BulkDeleteSerializer(serializers.Serializer):

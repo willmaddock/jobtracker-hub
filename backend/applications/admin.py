@@ -24,7 +24,7 @@ class ApplicationAdmin(LifecycleAdminMixin, admin.ModelAdmin):
     list_filter = ("section", "status", "workspace")
     search_fields = ("company", "role_label", "source_relpath")
     inlines = [OverrideInline, StatusHistoryInline]
-    readonly_fields = ("portable_id", "workspace", "source_relpath", "category_revision", "trashed_at", "lifecycle_revision",
+    readonly_fields = ("portable_id", "workspace", "source_relpath", "category_revision", "edit_revision", "trashed_at", "lifecycle_revision",
         "status", "last_activity", "first_activity", "first_activity_date", "last_activity_date",
         "activity_provenance", "automatic_date_applied", "date_candidate", "derivation_version",
         "derivation_fingerprint", "derived_at", "derivation_state")

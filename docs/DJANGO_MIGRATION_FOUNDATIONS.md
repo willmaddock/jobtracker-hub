@@ -1733,3 +1733,15 @@ These are not reopened product decisions. No additional design topic or implemen
 is authorized here. Existing product deferrals remain in Decisions: frontend modernization,
 public onboarding, offline synchronization, new desktop wrapper, whole-mailbox retention,
 automatic Trash expiration and broader event lifecycle are not added to this scope.
+
+### Application edit-concurrency prerequisite — approved 2026-11-22
+
+UI-04C.1 adds a dedicated server-maintained application edit revision and atomic
+expected-revision enforcement for guarded overrides. Existing unversioned clients
+retain last-write-wins compatibility while invalidating older guarded submissions.
+Native editing must use the required-version service; category and lifecycle
+revisions remain separate. The field scope, writer participation, 409/503 behavior,
+no-op semantics and compatibility limits are defined in
+[Application edit revisions](DJANGO_APPLICATION_EDIT_CONCURRENCY.md).
+This does not authorize native editing UI, label-editing APIs or new status policy.
+Code and fresh verification determine implementation, recorded separately in Status.

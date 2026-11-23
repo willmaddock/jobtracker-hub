@@ -73,7 +73,14 @@ class ReviewMigrationTests(TransactionTestCase):
                 def snapshot(table):
                     with db.cursor() as cursor:
                         cursor.execute(f'SELECT * FROM {db.ops.quote_name(table)} ORDER BY 1')
-                        return cursor.description, cursor.fetchall()
+                        description, rows = cursor.description, cursor.fetchall()
+                        names = [column[0] for column in description]
+                        if table == "applications_application" and "edit_revision" in names:
+                            index = names.index("edit_revision")
+                            self.assertTrue(all(row[index] == 0 for row in rows))
+                            description = tuple(column for i, column in enumerate(description) if i != index)
+                            rows = [tuple(value for i, value in enumerate(row) if i != index) for row in rows]
+                        return description, rows
 
                 before = {table: snapshot(table) for table in tables}
                 executor = MigrationExecutor(db)

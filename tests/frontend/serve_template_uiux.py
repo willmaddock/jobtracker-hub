@@ -131,6 +131,11 @@ def main():
         creation_workspace = Workspace.objects.create(owner=owner, name="Native creation & isolation")
         creation_category = Category.objects.create(workspace=creation_workspace, name="Research opportunities", section="leads")
         foreign_category = Category.objects.create(workspace=private, name="PRIVATE EXCLUDED CATEGORY", section="leads")
+        edit_workspace = Workspace.objects.create(owner=owner, name="Native editing & concurrency")
+        edit_app = Application.objects.create(workspace=edit_workspace, section="applications", company=query_term,
+            role_label="Edit fixture analyst", status="applied")
+        Override.objects.create(application=edit_app,notes='Saved edit fixture notes',manual_status='ghosted',
+            next_action='Contact recruiter',next_action_date=today+timedelta(days=3))
         mfa_info = {}
         if args.mfa_required:
             from accounts import mfa, totp
@@ -175,6 +180,7 @@ def main():
                                  "archived_workspace": archived_workspace.pk,
                                  "detail_workspace": detail_workspace.pk, "detail_app": detail_app.pk,
                                  "creation_workspace": creation_workspace.pk, "creation_category": creation_category.pk,
+                                 "edit_workspace": edit_workspace.pk, "edit_app": edit_app.pk,
                                  "foreign_category": foreign_category.pk,
                                  "sparse_app": sparse_app.pk, "trashed_detail_app": trashed_app.pk,
                                  "foreign_app": private_application.pk, **mfa_info})

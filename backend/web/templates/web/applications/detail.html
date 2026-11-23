@@ -1,4 +1,5 @@
 {% extends 'web/base.html' %}
+{% load web_ui %}
 {% block title %}{% if application %}{{ application.role_label|default:'Application detail' }} · {{ application.effective_company }}{% else %}Application unavailable{% endif %} · JobTracker Hub{% endblock %}
 {% block content %}
 <div class="application-detail">
@@ -12,6 +13,7 @@
     <nav class="tog detail-results-nav" aria-label="Application results">
       <a href="{{ list_href }}">List results</a><a href="{{ kanban_href }}">Kanban results</a>
     </nav>
+    <a class="btn application-edit-link" href="{% url 'web:application-edit' workspace.pk application.id %}{% pipeline_query selected=application.id %}">Edit application</a>
     {% include 'web/includes/application_summary.html' %}
   {% else %}
     <section class="card stack" aria-labelledby="unavailable-title">

@@ -205,10 +205,11 @@ class ApplicationViewSet(CreationContentionMixin, LifecycleContentionMixin, Work
         serializer = OverrideWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         values = dict(serializer.validated_data)
+        guard = {"expected_revision": values.pop("expected_revision")} if "expected_revision" in values else {}
         reset_status = values.pop("reset_status", False)
         fields_set = set(values.keys())
         fields = compute_override_fields(fields_set, values, reset_status)
-        apply_overrides(actor=request.user, workspace=self.get_workspace(), application_id=application.pk, fields=fields)
+        apply_overrides(actor=request.user, workspace=self.get_workspace(), application_id=application.pk, fields=fields, **guard)
         return Response({"ok": True, "id": application.id})
 
     @action(detail=False, methods=["post"], url_path="bulk-override")
@@ -219,6 +220,7 @@ class ApplicationViewSet(CreationContentionMixin, LifecycleContentionMixin, Work
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)
         item_ids = data.pop("item_ids")
+        revisions = data.pop("expected_revisions", None)
         reset_status = data.pop("reset_status", False)
         fields_set = set(data.keys())
         fields = compute_bulk_override_fields(fields_set, data, reset_status)
@@ -230,7 +232,8 @@ class ApplicationViewSet(CreationContentionMixin, LifecycleContentionMixin, Work
             for application in targets:
                 require_live(application)
             for application in targets:
-                apply_overrides(actor=request.user, workspace=self.get_workspace(), application_id=application.pk, fields=fields)
+                guard = {"expected_revision": revisions[str(application.pk)]} if revisions is not None else {}
+                apply_overrides(actor=request.user, workspace=self.get_workspace(), application_id=application.pk, fields=fields, **guard)
         return Response({"ok": True, "count": len(targets)})
 
 

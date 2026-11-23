@@ -22,7 +22,7 @@ import uuid
 
 from core.lifecycle_models import RetainedLifecycle
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, router, transaction
 
 from accounts.models import Workspace
 
@@ -59,6 +59,7 @@ class Application(RetainedLifecycle):
     )
     portable_id = models.UUIDField(default=uuid.uuid4, editable=False)
     category_revision = models.PositiveBigIntegerField(default=0, editable=False)
+    edit_revision = models.PositiveBigIntegerField(default=0, editable=False)
     section = models.CharField(max_length=32, choices=SECTION_CHOICES)
     company = models.CharField(max_length=255)
     role_label = models.CharField(max_length=255)
@@ -99,11 +100,23 @@ class Application(RetainedLifecycle):
         ]
 
     def save(self, *args, **kwargs):
-        if self.pk:
-            original = type(self).objects.filter(pk=self.pk).values("portable_id", "workspace_id").first()
-            if original and (original["portable_id"] != self.portable_id or original["workspace_id"] != self.workspace_id):
-                raise ValidationError("Application identity and workspace are immutable.")
-        return super().save(*args, **kwargs)
+        from .editing import APPLICATION_EDIT_FIELDS, advance_revision, edit_state, locked_application
+        using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using):
+            original = locked_application(self.pk, using) if self.pk else None
+            if original:
+                if original.portable_id != self.portable_id or original.workspace_id != self.workspace_id:
+                    raise ValidationError("Application identity and workspace are immutable.")
+                names = tuple(n for n in APPLICATION_EDIT_FIELDS
+                              if kwargs.get("update_fields") is None or n in kwargs["update_fields"])
+                self.edit_revision = original.edit_revision
+                if edit_state(self, type(self), names) != edit_state(original, type(self), names):
+                    self.edit_revision = advance_revision(original, using)
+                    if kwargs.get("update_fields") is not None:
+                        kwargs["update_fields"] = set(kwargs["update_fields"]) | {"edit_revision"}
+            else:
+                self.edit_revision = 0
+            return super().save(*args, **kwargs)
 
     def __str__(self) -> str:
         return f"{self.company} / {self.role_label}"
@@ -149,6 +162,32 @@ class Override(models.Model):
     # last_activity for the staleness countdown, without rewriting
     # date_applied itself.
     activity_override = models.DateField(blank=True, null=True)
+
+    def save(self, *args, **kwargs):
+        from .editing import OVERRIDE_EDIT_FIELDS, advance_revision, edit_state, locked_application
+        using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using):
+            application = locked_application(self.application_id, using)
+            original = type(self).objects.using(using).filter(pk=self.pk).first()
+            names = tuple(n for n in OVERRIDE_EDIT_FIELDS
+                          if kwargs.get("update_fields") is None or n in kwargs["update_fields"])
+            changed = edit_state(self, type(self), names) != edit_state(original, type(self), names)
+            result = super().save(*args, **kwargs)
+            if application and changed:
+                advance_revision(application, using)
+            return result
+
+    def delete(self, *args, **kwargs):
+        from .editing import OVERRIDE_EDIT_FIELDS, advance_revision, edit_state, locked_application
+        using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using):
+            application = locked_application(self.application_id, using)
+            original = type(self).objects.using(using).filter(pk=self.pk).first()
+            changed = edit_state(original, type(self), OVERRIDE_EDIT_FIELDS) != edit_state(None, type(self), OVERRIDE_EDIT_FIELDS)
+            result = super().delete(*args, **kwargs)
+            if application and changed:
+                advance_revision(application, using)
+            return result
 
     def __str__(self) -> str:
         return f"Override for {self.application}"

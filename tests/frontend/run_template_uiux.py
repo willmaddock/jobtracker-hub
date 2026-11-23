@@ -692,6 +692,99 @@ def main():
                   "fetch(" + json.dumps(origin + f"/app/w/{info['private']}/applications/new/") + ").then(r=>r.status===404)", first)
             first.navigate(url)
 
+            # UI-04C.2 native editing; all writes target the dedicated fixture app.
+            edit_path = f"/app/w/{info['edit_workspace']}/applications/{info['edit_app']}/edit/"
+            edit_detail = origin + f"/app/w/{info['edit_workspace']}/applications/{info['edit_app']}/"
+            edit_query = create_query + '&selected=' + str(info['edit_app'])
+            edit_url = origin + edit_path + edit_query
+            edit_api = f"/api/workspaces/{info['edit_workspace']}/applications/{info['edit_app']}/"
+            first.navigate(edit_detail + create_query)
+            first.evaluate("document.querySelector('.application-edit-link').focus()")
+            first.key('Enter')
+            first.wait("!!document.querySelector('.edit-form')")
+            check('UI04C2 keyboard detail entry keeps the return query',
+                  "location.href===" + json.dumps(edit_url) + " && document.querySelector('.edit-detail-back').href===" + json.dumps(edit_detail + edit_query), first)
+            check('UI04C2 editable fields are associated and lifecycle controls excluded',
+                  "['notes','next_action','next_action_date','status_action','manual_status','date_action','date_applied'].every(n=>{const e=document.querySelector('[name='+n+']');return e&&!!document.querySelector('label[for='+e.id+']')&&!!e.getAttribute('aria-describedby')}) && !document.querySelector('[name=company],[name=role_label],[name=archived],[name=snoozed_until],[name=activity_override],[name=category_id]')", first)
+            check('UI04C2 form discloses the existing privacy reload draft limitation',
+                  "document.querySelector('.edit-draft-notice').textContent.includes('Switching tabs') && document.querySelector('.edit-draft-notice').textContent.includes('discard your edits')", first)
+            first.evaluate("document.querySelector('#id_next_action_date').type='text';document.querySelector('#id_next_action_date').value='invalid-date';document.querySelector('#id_notes').value='Retained validation draft';true")
+            first.click('button[value=save]')
+            first.wait("!!document.querySelector('#edit-feedback')")
+            check('UI04C2 validation retains draft and focuses linked accessible errors',
+                  "document.querySelector('#id_notes').value==='Retained validation draft' && document.querySelector('#id_next_action_date').value==='invalid-date' && document.querySelector('#id_next_action_date').getAttribute('aria-invalid')==='true' && !!document.querySelector('a[href=\"#id_next_action_date\"]') && document.activeElement.id==='edit-feedback'", first)
+            first.evaluate("document.querySelector('a[href=\"#id_next_action_date\"]').focus()")
+            first.key('Enter')
+            check('UI04C2 error link focuses the date field', "document.activeElement.id==='id_next_action_date'", first)
+            for theme in ['light', 'dark']:
+                first.click('#account-trigger')
+                first.click(f'[data-theme-set="{theme}"]')
+                first.key('Escape')
+                check('UI04C2 editing supports theme and disclosure focus ' + theme,
+                      "document.documentElement.dataset.theme===" + json.dumps(theme) + " && document.activeElement.id==='account-trigger'", first)
+                shot(first, 'ui04c2-desktop-' + theme, full_page=True)
+            for width in [390,320]:
+                viewport(first,width,844)
+                check('UI04C2 narrow form controls fit ' + str(width),
+                      "document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll('.creation-field input,.creation-field textarea,.creation-field select')].every(e=>e.getBoundingClientRect().right<=innerWidth&&e.getBoundingClientRect().height>=44)", first)
+                shot(first,'ui04c2-mobile-dark-'+str(width),full_page=True)
+            first.click('#account-trigger');first.click('[data-theme-set=light]');first.key('Escape')
+            shot(first,'ui04c2-mobile-light',full_page=True)
+            viewport(first,1440)
+            first.evaluate("document.querySelector('#id_next_action_date').value='';document.querySelector('#id_notes').value='Native edit saved notes';document.querySelector('#id_next_action').value='Call fictional recruiter';true")
+            first.click('button[value=save]')
+            first.wait("!!document.querySelector('.application-detail')")
+            check('UI04C2 successful native edit returns to detail and preserves query state',
+                  "document.querySelector('.application-notes').textContent==='Native edit saved notes' && location.search.includes('status=applied&status=ghosted') && new URL(location.href).searchParams.get('q')===" + json.dumps(info['query_term']),first)
+            check('UI04C2 explicit next-action date clear preserves automatic application date mode',
+                  "fetch("+json.dumps(edit_api)+").then(r=>r.json()).then(x=>x.override.next_action_date===null&&x.override.date_applied_mode==='automatic')",first)
+            # Load B, then foreground A with a fresh document. The background writer
+            # uses the existing API; no privacy guard or concealed DOM is bypassed.
+            editor_b=tab();viewport(editor_b,1440);editor_b.navigate(edit_url)
+            b_revision=editor_b.evaluate("document.querySelector('[name=expected_revision]').value")
+            first.navigate(edit_url)
+            a_revision=first.evaluate("document.querySelector('[name=expected_revision]').value")
+            check('UI04C2 two editor documents loaded the same revision',json.dumps(a_revision==b_revision),first)
+            first.evaluate("document.querySelector('#id_notes').value='My retained stale draft';true")
+            changed=editor_b.evaluate("(async()=>{const c=await(await fetch('/api/auth/csrf')).json();const r=await fetch("+json.dumps(edit_api+'override/')+",{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':c.csrfToken},body:JSON.stringify({expected_revision:"+b_revision+",notes:'Newer saved value from second editor'})});return r.status})()")
+            if changed!=200:raise AssertionError('Second disposable editor did not save')
+            first.click('button[value=save]')
+            first.wait("!!document.querySelector('.edit-feedback[data-error-code=stale_revision]')")
+            check('UI04C2 stale save preserves attempted values and original revision',
+                  "document.querySelector('#id_notes').value==='My retained stale draft' && document.querySelector('[name=expected_revision]').value==="+json.dumps(a_revision)+" && !document.querySelector('button[value=save]') && document.querySelector('.edit-current').textContent.includes('Newer saved value from second editor')",first)
+            check('UI04C2 stale save did not overwrite the newer value',
+                  "fetch("+json.dumps(edit_api)+").then(r=>r.json()).then(x=>x.override.notes==='Newer saved value from second editor')",first)
+            shot(first,'ui04c2-conflict',full_page=True)
+            first.click('button[value=review]')
+            first.wait("!!document.querySelector('.edit-current') && document.readyState==='complete'")
+            check('UI04C2 inline review retains draft without adopting a fresh revision',
+                  "document.querySelector('#id_notes').value==='My retained stale draft' && document.querySelector('[name=expected_revision]').value==="+json.dumps(a_revision),first)
+            first.click('button[value=prepare]')
+            first.wait("!!document.querySelector('#id_review_confirmed_errors').textContent.trim()")
+            check('UI04C2 fresh preparation requires deliberate review acknowledgment',
+                  "!document.querySelector('button[value=save]') && document.querySelector('#id_review_confirmed').getAttribute('aria-invalid')==='true'",first)
+            first.click('#id_review_confirmed');first.click('button[value=prepare]')
+            first.wait("!!document.querySelector('button[value=save]')")
+            check('UI04C2 preparation changes only the revision and does not save the draft',
+                  "document.querySelector('#id_notes').value==='My retained stale draft' && document.querySelector('[name=expected_revision]').value!=="+json.dumps(a_revision)+" && fetch("+json.dumps(edit_api)+").then(r=>r.json()).then(x=>x.override.notes==='Newer saved value from second editor')",first)
+            first.click('button[value=save]')
+            first.wait("!!document.querySelector('.application-detail')")
+            check('UI04C2 separate deliberate save applies the reviewed draft',
+                  "document.querySelector('.application-notes').textContent==='My retained stale draft'",first)
+            first.navigate(edit_url)
+            first.evaluate("document.querySelector('#id_status_action').value='manual';document.querySelector('#id_manual_status').value='interviewing';document.querySelector('#id_date_action').value='manual';document.querySelector('#id_date_applied').value='2026-01-02';true")
+            first.click('button[value=save]');first.wait("!!document.querySelector('.application-detail')")
+            check('UI04C2 explicit manual status and date use existing history and derivation',
+                  "fetch("+json.dumps(edit_api)+").then(r=>r.json()).then(x=>x.override.manual_status==='interviewing'&&x.override.date_applied==='2026-01-02'&&x.override.date_applied_mode==='manual'&&x.override.date_applied_source===null)",first)
+            first.navigate(edit_url)
+            first.evaluate("document.querySelector('#id_status_action').value='automatic';document.querySelector('#id_date_action').value='clear';document.querySelector('#id_notes').value='';true")
+            first.click('button[value=save]');first.wait("!!document.querySelector('.application-detail')")
+            check('UI04C2 explicit clearing and automatic status preserve backend semantics',
+                  "fetch("+json.dumps(edit_api)+").then(r=>r.json()).then(x=>x.override.notes===''&&x.override.manual_status===null&&x.override.date_applied_mode==='suppressed')",first)
+            check('UI04C2 foreign and trashed edit routes remain non-disclosing',
+                  "Promise.all(["+json.dumps(origin+f"/app/w/{info['private']}/applications/{info['foreign_app']}/edit/")+","+json.dumps(origin+f"/app/w/{info['detail_workspace']}/applications/{info['trashed_detail_app']}/edit/")+"].map(u=>fetch(u).then(r=>r.status===404))).then(x=>x.every(Boolean))",first)
+            first.navigate(url)
+
             profile_url = origin + f"/app/account/profile/?workspace={info['workspace']}"
             preferences_url = origin + f"/app/account/preferences/?workspace={info['workspace']}"
             viewport(first, 1440)
@@ -791,6 +884,8 @@ def main():
                   "fetch(" + json.dumps(detail_url) + ").then(r=>new URL(r.url).pathname==='/')", first)
             check('UI04B anonymous creation page redirects to existing authentication',
                   "fetch(" + json.dumps(create_url) + ").then(r=>new URL(r.url).pathname==='/')", first)
+            check('UI04C2 anonymous edit page redirects without exposing records',
+                  "fetch("+json.dumps(edit_url)+").then(r=>new URL(r.url).pathname==='/')",first)
             login(first, "ui01-empty")
             first.navigate(origin + "/app/")
             check("No-workspace page renders shell without creating data", "document.body.innerText.includes('No tracker yet') && document.querySelectorAll('#workspace-panel a').length===0 && !document.querySelector('a[href*=\"/app/w/\"]')", first)
@@ -816,6 +911,8 @@ def main():
                   "fetch(" + json.dumps(mfa_info['mfa_detail_path']) + ").then(r=>new URL(r.url).pathname==='/')", guarded)
             check('UI04B pending MFA cannot reach the creation form',
                   "fetch(" + json.dumps(urlsplit(mfa_info['mfa_detail_path']).path.rsplit('/', 2)[0] + '/new/') + ").then(r=>new URL(r.url).pathname==='/')", guarded)
+            check('UI04C2 pending MFA cannot read or submit an edit form',
+                  "(async()=>{const c=await(await fetch('/api/auth/csrf')).json();const rs=await Promise.all([fetch("+json.dumps(mfa_info['mfa_detail_path']+'edit/')+"),fetch("+json.dumps(mfa_info['mfa_detail_path']+'edit/')+",{method:'POST',headers:{'X-CSRFToken':c.csrfToken},body:new URLSearchParams({expected_revision:'0',notes:'Must not write'})})]);return rs.every(r=>new URL(r.url).pathname==='/')})()",guarded)
             verified = mfa_post('/api/auth/mfa/verify', {'code': mfa_info['recovery_code']})
             check('Existing MFA completion admits account pages',
                   json.dumps(verified['status'] == 200) + " && Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>r.status===200&&new URL(r.url).pathname===p))).then(x=>x.every(Boolean))", guarded)
@@ -884,6 +981,14 @@ def main():
                 check('UI04B zoom preserves keyboard field order at width ' + str(width),
                       "document.activeElement.id==='id_role_label'", zoomed)
                 shot(zoomed, 'ui04b-zoom200-' + str(width), full_page=True)
+                zoomed.navigate(edit_url)
+                check('UI04C2 editing fits measured 200% zoom at width '+str(width),
+                      "devicePixelRatio===2&&document.documentElement.scrollWidth<=innerWidth&&!!document.querySelector('.edit-form')",zoomed)
+                zoomed.evaluate("document.querySelector('#id_notes').focus()")
+                zoomed.key('Tab')
+                check('UI04C2 zoom preserves keyboard field order at width '+str(width),
+                      "document.activeElement.id==='id_next_action'",zoomed)
+                shot(zoomed,'ui04c2-zoom200-'+str(width),full_page=True)
                 zoomed.navigate(detail_url)
             (artifacts / 'ui04a-zoom-measurements.json').write_text(json.dumps(zoom_measurements, indent=2))
 

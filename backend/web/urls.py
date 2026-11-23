@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import account_views, application_create_views, application_views, views
+from . import account_views, application_create_views, application_edit_views, application_views, views
 
 app_name = "web"
 
@@ -14,6 +14,8 @@ urlpatterns = [
          name="application-create"),
     path("w/<int:workspace_id>/applications/<int:application_id>/", application_views.detail,
          name="application-detail"),
+    path("w/<int:workspace_id>/applications/<int:application_id>/edit/", application_edit_views.edit,
+         name="application-edit"),
     path("w/<int:workspace_id>/applications/<int:application_id>/<str:action>/", views.application_action,
          name="application-action"),
 ]

@@ -4,16 +4,18 @@ from datetime import timedelta
 
 from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required
-from django.http import Http404
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import NotFound, ValidationError
 
 from accounts.models import Workspace
 from applications.derivation import apply_overrides
 from applications.models import Application
+from applications.editing import StaleEdit
+from applications.serializers import EditRevisionField
 from core.services import load_applications, needs_attention
 
 from .query_state import PipelineQuery, SORTS, STATUSES
@@ -180,7 +182,16 @@ def application_action(request, workspace_id, application_id, action):
     else:
         raise Http404
     try:
-        apply_overrides(actor=request.user, workspace=workspace, application_id=application.pk, fields=fields)
+        guard = {}
+        if "expected_revision" in request.POST:
+            if len(request.POST.getlist("expected_revision")) != 1:
+                raise ValidationError("Supply one edit revision.")
+            guard["expected_revision"] = EditRevisionField().run_validation(request.POST["expected_revision"])
+        apply_overrides(actor=request.user, workspace=workspace, application_id=application.pk, fields=fields, **guard)
+    except StaleEdit as exc:
+        return JsonResponse({"code": "stale_revision", "detail": str(exc.detail)}, status=409)
+    except ValidationError:
+        return JsonResponse({"code": "validation_error", "detail": "Supply a valid expected_revision."}, status=400)
     except NotFound:
         raise Http404
     return redirect(_safe_back(request, workspace))

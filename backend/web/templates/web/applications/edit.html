@@ -1,0 +1,53 @@
+{% extends 'web/base.html' %}
+{% load gateway_forms %}
+{% block title %}{% if conflict %}Edit conflict{% elif form.errors %}Review edits{% else %}Edit application{% endif %} · JobTracker Hub{% endblock %}
+{% block content %}
+<div class="application-create application-edit">
+  <a class="detail-back edit-detail-back" href="{{ detail_href }}">← Back to application</a>
+  <header><p class="eyebrow">{{ application.effective_company }}</p><h1>Edit application</h1><p class="sub">{{ application.role_label|default:'Job title not provided' }} · {{ workspace.name }}</p></header>
+  <p class="edit-draft-notice">Unsaved edits stay only on this page. Switching tabs, hiding this page or using browser history can reload it and discard your edits. Copy any text you need before leaving.</p>
+  {% if conflict or uncertain or prepared or form.errors %}
+  <section class="creation-errors edit-feedback" id="edit-feedback" tabindex="-1" autofocus role="{% if prepared %}status{% else %}alert{% endif %}"{% if conflict %} data-error-code="stale_revision"{% endif %}>
+    <h2>{% if conflict %}Your edits were not saved{% elif uncertain %}Check the save outcome{% elif prepared %}New save prepared — nothing saved yet{% else %}Review your edits{% endif %}</h2>
+    {% if conflict %}<p>Your entered values and original revision remain in the form. Review the saved information below, then deliberately prepare another save. No changes are merged automatically.</p>{% endif %}
+    {% if prepared %}<p>You chose to use a fresh revision while keeping your entered values. Review every field against the saved information, then select Save changes when ready.</p>{% endif %}
+    {% if form.errors %}<ul>{% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}{% for field in form %}{% for error in field.errors %}<li>{% if not field.is_hidden %}<a href="#{{ field.id_for_label }}">{{ field.label }}: {{ error }}</a>{% else %}{{ error }}{% endif %}</li>{% endfor %}{% endfor %}</ul>{% endif %}
+  </section>
+  {% endif %}
+  {% if current %}
+  <section class="card edit-current" aria-labelledby="current-title">
+    <h2 id="current-title">Current saved information</h2>
+    <p class="sub">This is a read-only snapshot from this response. Your entered values remain separate below.</p>
+    <dl class="application-facts creation-submitted">
+      <div><dt>Notes</dt><dd class="application-notes">{{ current.notes|default:'No notes' }}</dd></div>
+      <div><dt>Next action</dt><dd>{{ current.next_action|default:'Not set' }}{% if current.next_action_date %} · {{ current.next_action_date|date:'Y-m-d' }}{% endif %}</dd></div>
+      <div><dt>Effective status</dt><dd>{{ current.effective_status|capfirst }} · {% if current.manual_status %}Manual override{% else %}Automatic{% endif %}</dd></div>
+      <div><dt>Application date</dt><dd>{{ current.date_applied|date:'Y-m-d'|default:'Unknown' }}</dd></div>
+    </dl>
+  </section>
+  {% endif %}
+  <form method="post" class="card creation-form edit-form" novalidate>
+    {% csrf_token %}{% gateway_context %}{{ form.expected_revision }}
+    {% for field in form %}{% if not field.is_hidden and field.name != 'review_confirmed' %}
+    <div class="creation-field">
+      <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+      <p class="sub" id="{{ field.id_for_label }}_help">{% if field.name == 'notes' %}Optional. Clear the text to remove existing notes.{% elif field.name == 'next_action' %}Optional. Up to 255 characters. Clear it to remove the next-action text.{% elif field.name == 'next_action_date' %}Optional. Use YYYY-MM-DD. Clear it to remove the next-action date.{% elif field.name == 'status_action' %}Keep preserves the current manual or automatic status. Automatic removes the manual override.{% elif field.name == 'manual_status' %}Used only when Set a manual status is selected. Existing status vocabulary is unchanged.{% elif field.name == 'date_action' %}Keep preserves the stored date and its source. Clear suppresses it; Automatic removes the manual date and uses existing derivation.{% else %}Use YYYY-MM-DD. Used only when Set a manual date is selected. Setting it replaces the previous date source with a manual value.{% endif %}</p>
+      {{ field }}
+      <div id="{{ field.id_for_label }}_errors" class="creation-field-errors">{% for error in field.errors %}<p>{{ error }}</p>{% endfor %}</div>
+    </div>
+    {% endif %}{% endfor %}
+    {% if conflict or uncertain %}
+    <div class="edit-review-confirmation">
+      <label for="id_review_confirmed">{{ form.review_confirmed }} {{ form.review_confirmed.label }}</label>
+      <p class="sub" id="id_review_confirmed_help">Preparing is read-only. It keeps your entered values and requires a separate Save action.</p>
+      <div id="id_review_confirmed_errors" class="creation-field-errors">{% for error in form.review_confirmed.errors %}<p>{{ error }}</p>{% endfor %}</div>
+    </div>
+    {% endif %}
+    <div class="creation-actions">
+      {% if conflict or uncertain %}<button class="btn" type="submit" name="action" value="review">Review current information</button><button class="btn pri" type="submit" name="action" value="prepare">Prepare another save</button>
+      {% else %}<button class="btn pri" type="submit" name="action" value="save">Save changes</button>{% endif %}
+      <a class="btn" href="{{ detail_href }}">Cancel and discard edits</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

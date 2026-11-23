@@ -162,6 +162,15 @@ select{height:44px;background:var(--panel);color:var(--text);border:1px solid va
 .creation-submitted{display:grid;gap:16px}.creation-submitted input[type=hidden]{display:none}
 .new-application-link{align-self:flex-start}
 
+.application-edit-link{align-self:flex-start}
+.application-edit textarea{width:100%;min-height:150px;resize:vertical;padding:10px 12px;border:1px solid var(--border);border-radius:7px;background:var(--panel);color:var(--text);font:16px/1.5 var(--font-sans)}
+.application-edit textarea:focus-visible{outline:3px solid var(--accent-line);outline-offset:3px}
+.application-edit textarea[aria-invalid=true]{border-color:var(--rej-text)}
+.edit-draft-notice{margin:0;padding:12px 16px;border:1px solid var(--border);border-radius:8px;color:var(--text-2);background:var(--panel-hi)}
+.edit-review-confirmation label{display:flex;align-items:flex-start;gap:10px;min-height:44px}
+.edit-review-confirmation input{width:20px;height:20px;flex:none;accent-color:var(--accent);margin-top:3px}
+.edit-current dd{font-weight:400}
+
 /* Kanban */
 .kb{display:grid;grid-template-columns:repeat(6,minmax(210px,1fr));gap:14px;overflow-x:auto;align-items:start}
 .col{background:var(--panel-hi);border:1px solid var(--border);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:120px}

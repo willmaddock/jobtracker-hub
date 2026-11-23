@@ -18,6 +18,7 @@ from applications.models import Application, Override, StatusHistory
 from documents.extraction import EXTRACTOR_VERSION, get_or_extract
 from documents.models import Document, DocumentExtraction
 from documents.services import effective_doc_type
+from .editing import UNVERSIONED, claim_revision
 
 VERSION = "1"
 PRIORITY = (("rejection_notice", "rejected"), ("interview_notice", "interviewing"),
@@ -187,16 +188,21 @@ def derive_application(*, actor, workspace, application_id, record_history=True)
         return _derive_locked(application, record_history=record_history)
 
 
-def apply_overrides(*, actor, workspace, application_id, fields):
+def apply_overrides(*, actor, workspace, application_id, fields, expected_revision=UNVERSIONED):
     with transaction.atomic():
         lock_workspace(actor, workspace)
-        application = Application.objects.select_for_update().get(pk=application_id, workspace=workspace)
+        application = Application.objects.select_for_update().filter(pk=application_id, workspace=workspace).first()
+        if application is None:
+            raise NotFound()
         from core.lifecycle import require_live
         require_live(application)
+        if expected_revision is not UNVERSIONED:
+            claim_revision(application.pk, expected_revision, application._state.db)
         previous = effective_status(application)
         if fields:
             Override.objects.update_or_create(application=application, defaults=fields)
             application._state.fields_cache.pop("override", None)
         if "manual_status" in fields or "date_applied_mode" in fields:
-            return _derive_locked(application, previous=previous, source="manual")
+            application = _derive_locked(application, previous=previous, source="manual")
+        application.refresh_from_db(fields=["edit_revision"])
         return application
