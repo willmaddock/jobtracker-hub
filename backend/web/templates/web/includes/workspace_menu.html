@@ -9,11 +9,13 @@
     <div class="panel-heading" id="workspace-panel-title">Your workspaces</div>
     <p class="panel-note">Switch to another workspace.</p>
     <nav aria-label="Workspaces">
-      {% for w in workspaces %}
+      {% if browse_page %}{% for w in browse_workspaces %}
+        <a class="panel-link{% if w.pk == workspace.pk %} current{% endif %}" href="{{ w.href }}"{% if w.pk == workspace.pk %} aria-current="page"{% endif %}><span class="workspace-check" aria-hidden="true">{% if w.pk == workspace.pk %}✓{% else %}◻{% endif %}</span><span>{{ w.name }}</span>{% if w.pk == workspace.pk %}<span class="sr-only"> (current workspace)</span>{% endif %}</a>
+      {% endfor %}{% else %}{% for w in workspaces %}
         <a class="panel-link{% if w.pk == workspace.pk %} current{% endif %}" href="{% if attention_context %}{% url 'web:attention' w.pk %}{% pipeline_query selected=None %}{% else %}{% url 'web:pipeline' w.pk %}{% endif %}"{% if w.pk == workspace.pk %} aria-current="page"{% endif %}>
           <span class="workspace-check" aria-hidden="true">{% if w.pk == workspace.pk %}✓{% else %}◻{% endif %}</span><span>{{ w.name }}</span>{% if w.pk == workspace.pk %}<span class="sr-only"> (current workspace)</span>{% endif %}
         </a>
-      {% empty %}<p class="panel-note">No workspaces available.</p>{% endfor %}
+      {% empty %}<p class="panel-note">No workspaces available.</p>{% endfor %}{% endif %}
     </nav>
     <div class="panel-unavailable-row"><span class="panel-unavailable" aria-disabled="true" title="Coming soon">+ Start Fresh</span><span class="unavailable-label">Unavailable</span></div>
   </div>

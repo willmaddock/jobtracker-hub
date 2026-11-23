@@ -346,11 +346,11 @@ def main():
             check("Long unbroken role text cannot widen mobile page", "document.documentElement.scrollWidth<=innerWidth", first)
             first.click("#mobile-nav-toggle")
             check("Drawer focuses navigation and makes main content inert", "document.querySelector('#app-main').inert && document.activeElement.hasAttribute('data-nav-close') && document.querySelector('#app-sidebar').getAttribute('aria-modal')==='true'", first)
-            first.evaluate("document.querySelector('.side .ni[aria-label=\"Needs Attention\"]').focus()")
+            first.evaluate("document.querySelector('.side .ni[aria-label=\"Browse by Section\"]').focus()")
             first.key("Tab")
             check("Drawer wraps Tab at last control", "document.activeElement.classList.contains('brand')", first)
             first.key("Tab", shift=True)
-            check("Drawer wraps Shift-Tab at first control", "document.activeElement.getAttribute('aria-label')==='Needs Attention'", first)
+            check("Drawer wraps Shift-Tab at first control", "document.activeElement.getAttribute('aria-label')==='Browse by Section'", first)
             shot(first, "mobile-navigation")
             first.click("#workspace-trigger")
             check("Mobile workspace panel stays within viewport", "(()=>{let r=document.querySelector('#workspace-panel').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight})()", first)
@@ -857,6 +857,106 @@ def main():
                   "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint==="+json.dumps(attention_before)+")",first)
             first.navigate(url)
 
+            # UI-06B: bounded record metadata, never document browsing or mutation.
+            browse_path = f"/app/w/{info['browse_workspace']}/browse/"
+            browse_url = origin + browse_path
+            viewport(first,1440)
+            browse_before = first.evaluate("fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint)")
+            first.navigate(browse_url)
+            check('UI06B shell sidebar breadcrumb and eight section labels',
+                  "document.querySelector('h1').textContent==='Browse by Section' && document.querySelector('.ni[aria-current=page]').getAttribute('aria-label')==='Browse by Section' && document.querySelector('.breadcrumbs').textContent.includes('Browse by Section') && document.querySelectorAll('.browse-section').length===8",first)
+            first.evaluate("document.querySelector('.browse-section[aria-current=page]').focus()")
+            check('UI06B current section retains a distinct external keyboard focus outline',
+                  "(()=>{let e=document.activeElement,c=getComputedStyle(e);return e.matches('.browse-section[aria-current=page]') && c.outlineStyle!=='none' && parseFloat(c.outlineOffset)>0})()",first)
+            check('UI06B canonical names preserve Network and Compliance',
+                  "[...document.querySelectorAll('.browse-section>span:first-child')].map(e=>e.textContent).join('|')==='Applications|Credentials|Network|Resume library|Leads|Personal|Compliance|Misc'",first)
+            check('UI06B escaped labels never execute markup',
+                  "!window.browseInjected && !document.querySelector('.browse-record script') && document.querySelector('.browse-record h3').textContent.includes('<script>')",first)
+            check('UI06B metadata contains no document names paths counts or unsupported actions',
+                  "!['PRIVATE BROWSE FILENAME','never-open/','UNKNOWN BROWSE EXCLUDED','TRASHED BROWSE EXCLUDED','HIDDEN CATEGORY NAME'].some(s=>document.body.innerText.includes(s)) && !document.querySelector('.browse-page [href*=preview],.browse-page [href*=download],.browse-page input[type=search]') && document.querySelectorAll('.browse-page form[method=post]').length===0",first)
+            check('UI06B Applications link only to the existing owned detail route',
+                  "[...document.querySelectorAll('.browse-record a')].every(a=>new URL(a.href).pathname==="+json.dumps(f"/app/w/{info['browse_workspace']}/applications/{info['browse_apps']['applications']}/")+" && !new URL(a.href).search)",first)
+            first.click('.browse-record .btn');first.wait("!!document.querySelector('.application-detail')")
+            check('UI06B existing detail preserves Pipeline return instead of inventing Browse origin',
+                  "new URL(document.querySelector('.detail-back').href).pathname.endsWith('/pipeline/') && !new URLSearchParams(location.search).has('origin')",first)
+            first.navigate(browse_url+'?section=personal')
+            check('UI06B Personal has no content or misleading zero count before opt in',
+                  "document.querySelector('.browse-empty h3').textContent==='Personal content is not included' && !document.querySelector('.browse-record') && document.querySelector('.browse-section[aria-current=page] .sub').textContent==='Not included' && !document.body.innerText.includes('Personal overview fixture')",first)
+            first.evaluate("document.querySelector('[name=personal]').focus()")
+            first.key('Tab')
+            check('UI06B keyboard reaches deliberate filter submission with visible focus',
+                  "document.activeElement.matches('.browse-filters button') && getComputedStyle(document.activeElement).outlineStyle!=='none'",first)
+            first.click('[name=personal]');first.click('.browse-filters button')
+            first.wait("!!document.querySelector('.browse-record') && new URLSearchParams(location.search).get('personal')==='1'")
+            check('UI06B explicit opt in reveals Personal content and accurate count',
+                  "document.querySelectorAll('.browse-record').length===1 && document.querySelector('.browse-section[aria-current=page] .sub').textContent==='1 record' && document.body.innerText.includes('Personal overview fixture')",first)
+            first.click('[name=personal]');first.click('.browse-filters button')
+            first.wait("!!document.querySelector('.browse-empty')")
+            check('UI06B opt out withholds Personal again without implicit opt in',
+                  "!new URLSearchParams(location.search).has('personal') && !document.body.innerText.includes('Personal overview fixture')",first)
+            first.navigate(browse_url+'?section=credentials')
+            check('UI06B category archive trash and section mismatch do not hide the live record',
+                  "document.querySelectorAll('.browse-record').length===1 && document.body.innerText.includes('Credentials overview fixture')",first)
+            check('UI06B other sections provide no unsupported detail or edit links',
+                  "!document.querySelector('.browse-record a') && document.body.innerText.includes('Record detail unavailable')",first)
+            first.click('[name=archived]');first.click('.browse-filters button')
+            first.wait("new URLSearchParams(location.search).get('archived')==='1'")
+            check('UI06B archive opt in changes rows and matching section count',
+                  "document.querySelectorAll('.browse-record').length===2 && document.querySelector('.browse-section[aria-current=page] .sub').textContent==='2 records' && document.body.innerText.includes('ARCHIVED BROWSE FIXTURE')",first)
+            first.evaluate("document.querySelector('.browse-section[href*=network]').focus()")
+            first.key('Enter');first.wait("new URLSearchParams(location.search).get('section')==='network'")
+            check('UI06B keyboard section navigation preserves archive state',
+                  "new URLSearchParams(location.search).get('archived')==='1' && document.querySelectorAll('.browse-record').length===1",first)
+            first.click('#workspace-trigger')
+            first.click('#workspace-panel a[href^="/app/w/'+str(info['second'])+'/browse/"]')
+            first.wait("location.pathname==="+json.dumps(f"/app/w/{info['second']}/browse/")+" && !!document.querySelector('.browse-page')")
+            check('UI06B workspace switch preserves section and archive without leaking previous records',
+                  "new URLSearchParams(location.search).get('section')==='network' && new URLSearchParams(location.search).get('archived')==='1' && document.querySelector('.browse-empty h3').textContent==='No records in this section' && !document.body.innerText.includes('Network overview fixture')",first)
+            browse_tab = tab();viewport(browse_tab,1440);browse_tab.navigate(browse_url+'?section=leads')
+            check('UI06B simultaneous tabs keep their route workspaces independent',
+                  "location.pathname==="+json.dumps(f"/app/w/{info['second']}/browse/")+" && new URLSearchParams(location.search).get('section')==='network'",first)
+            check('UI06B second tab keeps its own section and records',
+                  "location.pathname==="+json.dumps(browse_path)+" && document.body.innerText.includes('Leads overview fixture') && !document.body.innerText.includes('SECOND WORKSPACE ONLY')",browse_tab)
+            for key in ['network','resume_library','leads','compliance','misc']:
+                first.navigate(browse_url+'?section='+key)
+                check('UI06B '+key+' count matches visible metadata with no detail links',
+                      "document.querySelectorAll('.browse-record').length===1 && document.querySelector('.browse-section[aria-current=page] .sub').textContent==='1 record' && !document.querySelector('.browse-record a')",first)
+            first.navigate(origin+f"/app/w/{info['empty_workspace']}/browse/")
+            check('UI06B empty workspace has an explicit safe state',
+                  "document.querySelector('.browse-empty h3').textContent==='No supported records available'",first)
+            first.navigate(origin+f"/app/w/{info['archived_workspace']}/browse/")
+            check('UI06B archived only state offers explicit inclusion',
+                  "document.querySelector('.browse-empty h3').textContent==='Only archived records in this section' && !!document.querySelector('.browse-empty a[href*=archived]')",first)
+            first.navigate(browse_url+'?section=custom-secret&next=https://outside.invalid/&archived=true&q=ignored')
+            check('UI06B unknown classifications and malformed state normalize conservatively',
+                  "document.querySelector('[name=section]').value==='applications' && !document.querySelector('[name=archived]').checked && ![...document.querySelectorAll('.browse-page a')].some(a=>a.href.includes('outside.invalid')||a.href.includes('custom-secret')) && !document.body.innerText.includes('UNKNOWN BROWSE EXCLUDED')",first)
+            browse_ax = first.command('Accessibility.getFullAXTree')['nodes']
+            check('UI06B accessibility tree exposes named section navigation and filter controls',
+                  json.dumps(all(any(not node.get('ignored') and node.get('name',{}).get('value')==name for node in browse_ax)
+                                 for name in ['Record sections','Include archived records','Include Personal content and counts','Apply filters'])),first)
+            check('UI06B filter checkboxes have accessible names',
+                  "[...document.querySelectorAll('.browse-filters input[type=checkbox]')].every(e=>e.closest('label')?.textContent.trim()) && document.querySelector('.browse-filters').method==='get'",first)
+            for theme in ('light','dark'):
+                first.click('#account-trigger');first.click('[data-theme-set="'+theme+'"]');first.key('Escape')
+                check('UI06B '+theme+' theme fits the desktop viewport',
+                      "document.documentElement.dataset.theme==="+json.dumps(theme)+" && document.documentElement.scrollWidth<=innerWidth",first)
+                shot(first,'ui06b-desktop-'+theme,full_page=True)
+            for width in [390,320]:
+                viewport(first,width,844)
+                check('UI06B narrow metadata controls fit '+str(width),
+                      "document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll('.browse-section,.browse-record,.browse-filters')].every(e=>e.getBoundingClientRect().right<=innerWidth)",first)
+                check('UI06B narrow breadcrumb stays clear of the account trigger '+str(width),
+                      "document.querySelector('.breadcrumbs').getBoundingClientRect().right<=document.querySelector('#account-trigger').getBoundingClientRect().left",first)
+                shot(first,'ui06b-mobile-dark-'+str(width),full_page=True)
+            viewport(first,1440)
+            check('UI06B foreign workspace and HEAD retain security contracts',
+                  "Promise.all([fetch("+json.dumps(origin+f"/app/w/{info['private']}/browse/")+").then(r=>r.status===404),fetch("+json.dumps(browse_url)+",{method:'HEAD'}).then(async r=>r.status===200&&(await r.text())==='')]).then(x=>x.every(Boolean))",first)
+            check('UI06B valid CSRF does not enable mutation',
+                  "(async()=>{let c=await(await fetch('/api/auth/csrf')).json();return(await fetch("+json.dumps(browse_url)+",{method:'POST',headers:{'X-CSRFToken':c.csrfToken}})).status===405})()",first)
+            check('UI06B read navigation filters and HEAD leave domain state unchanged',
+                  "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint==="+json.dumps(browse_before)+")",first)
+            first.navigate(url)
+
             profile_url = origin + f"/app/account/profile/?workspace={info['workspace']}"
             preferences_url = origin + f"/app/account/preferences/?workspace={info['workspace']}"
             viewport(first, 1440)
@@ -989,6 +1089,8 @@ def main():
                   "(async()=>{const c=await(await fetch('/api/auth/csrf')).json();const rs=await Promise.all([fetch("+json.dumps(mfa_info['mfa_detail_path']+'edit/')+"),fetch("+json.dumps(mfa_info['mfa_detail_path']+'edit/')+",{method:'POST',headers:{'X-CSRFToken':c.csrfToken},body:new URLSearchParams({expected_revision:'0',notes:'Must not write'})})]);return rs.every(r=>new URL(r.url).pathname==='/')})()",guarded)
             check('UI05A pending MFA cannot read its owned queue',
                   "fetch("+json.dumps(mfa_info['mfa_detail_path'].split('/applications/')[0]+'/attention/')+").then(r=>new URL(r.url).pathname==='/')",guarded)
+            check('UI06B pending MFA cannot read owned Browse metadata',
+                  "fetch("+json.dumps(mfa_info['mfa_detail_path'].split('/applications/')[0]+'/browse/')+").then(r=>new URL(r.url).pathname==='/')",guarded)
             verified = mfa_post('/api/auth/mfa/verify', {'code': mfa_info['recovery_code']})
             check('Existing MFA completion admits account pages',
                   json.dumps(verified['status'] == 200) + " && Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>r.status===200&&new URL(r.url).pathname===p))).then(x=>x.every(Boolean))", guarded)
@@ -996,6 +1098,8 @@ def main():
                   "fetch(" + json.dumps(mfa_info['mfa_detail_path']) + ").then(async r=>r.status===200&&(await r.text()).includes('VERIFIED DETAIL ONLY'))", guarded)
             check('UI05A verified session can read its owned attention page',
                   "fetch("+json.dumps(mfa_info['mfa_detail_path'].split('/applications/')[0]+'/attention/')+").then(async r=>r.status===200&&(await r.text()).includes('Follow-ups &amp; attention'))",guarded)
+            check('UI06B verified session can read its owned Browse page',
+                  "fetch("+json.dumps(mfa_info['mfa_detail_path'].split('/applications/')[0]+'/browse/')+").then(async r=>r.status===200&&(await r.text()).includes('VERIFIED DETAIL ONLY'))",guarded)
             mfa_post('/api/auth/logout', {})
             enrollment = mfa_post('/api/auth/login', {'username': 'ui01-demo', 'password': 'disposable-ui01-password'})
             check('Enrollment-required session cannot read account pages',
@@ -1004,6 +1108,8 @@ def main():
                   "fetch(" + json.dumps(urlsplit(detail_url).path) + ").then(r=>new URL(r.url).pathname==='/')", guarded)
             check('UI05A enrollment-required session cannot read attention data',
                   "fetch("+json.dumps(f"/app/w/{mfa_info['attention_workspace']}/attention/")+").then(r=>new URL(r.url).pathname==='/')",guarded)
+            check('UI06B enrollment required cannot read Browse metadata',
+                  "fetch("+json.dumps(f"/app/w/{mfa_info['browse_workspace']}/browse/")+").then(r=>new URL(r.url).pathname==='/')",guarded)
             # A separate, temporary browser profile exercises genuine browser zoom,
             # rather than substituting pinch scaling or a narrow viewport.
             zoom_profile = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix='jth-ui04a-zoom-')))
@@ -1077,6 +1183,14 @@ def main():
                 check('UI05A attention preserves keyboard access at 200% width '+str(width),
                       "document.activeElement.id==='attention-reason'",zoomed)
                 shot(zoomed,'ui05a-zoom200-'+str(width),full_page=True)
+                zoomed.navigate(browse_url)
+                check('UI06B Browse fits measured actual 200% zoom at width '+str(width),
+                      "devicePixelRatio===2 && document.documentElement.scrollWidth<=innerWidth && !!document.querySelector('.browse-page')",zoomed)
+                zoomed.evaluate("document.querySelector('[name=archived]').focus()")
+                zoomed.key('Tab')
+                check('UI06B zoom preserves keyboard filter order at width '+str(width),
+                      "document.activeElement.name==='personal' && getComputedStyle(document.activeElement).outlineStyle!=='none'",zoomed)
+                shot(zoomed,'ui06b-zoom200-'+str(width))
                 zoomed.navigate(detail_url)
             (artifacts / 'ui04a-zoom-measurements.json').write_text(json.dumps(zoom_measurements, indent=2))
 

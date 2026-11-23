@@ -61,7 +61,7 @@ def main():
         from django.utils import timezone
         from accounts.models import User, Workspace
         from applications.models import Application, Override, StatusHistory
-        from documents.models import Category
+        from documents.models import Category, CategoryMembership, Document
 
         call_command("migrate", verbosity=0)  # only the new temporary fixture DB
         owner = User.objects.create_user("ui01-demo", password="disposable-ui01-password",
@@ -155,6 +155,24 @@ def main():
                 status='applied', last_activity_date=today-timedelta(days=1),
                 trashed_at=timezone.now() if label.startswith('TRASHED') else None)
             Override.objects.create(application=app, **options)
+        browse_workspace = Workspace.objects.create(owner=owner, name='Browse records & sections')
+        browse_apps = {}
+        for section, label in Application.SECTION_CHOICES:
+            browse_apps[section] = Application.objects.create(workspace=browse_workspace, section=section,
+                company=label + ' overview fixture', role_label='Record role')
+        browse_apps['applications'].company = '<script>window.browseInjected=true</script>'
+        browse_apps['applications'].save(update_fields=['company'])
+        archived_browse = Application.objects.create(workspace=browse_workspace, section='credentials',
+            company='ARCHIVED BROWSE FIXTURE', role_label='Archived credential')
+        Override.objects.create(application=archived_browse, archived=True)
+        Application.objects.create(workspace=browse_workspace, section='credentials',
+            company='TRASHED BROWSE EXCLUDED', trashed_at=timezone.now())
+        Application.objects.create(workspace=browse_workspace, section='custom-secret', company='UNKNOWN BROWSE EXCLUDED')
+        browse_category = Category.objects.create(workspace=browse_workspace, section='network',
+            name='HIDDEN CATEGORY NAME', archived=True, trashed_at=timezone.now())
+        CategoryMembership.objects.create(application=browse_apps['credentials'], category=browse_category)
+        Document.objects.create(workspace=browse_workspace, application=browse_apps['applications'],
+            file='never-open/browse-secret.pdf', filename='PRIVATE BROWSE FILENAME.pdf', doc_type='resume', size=1)
         mfa_info = {}
         if args.mfa_required:
             from accounts import mfa, totp
@@ -180,7 +198,7 @@ def main():
                              "next_action": override.next_action if override else None,
                              "activity_override": str(override.activity_override) if override else None})
             domain = {model._meta.label: list(model.objects.order_by("pk").values())
-                      for model in [Application, Override, StatusHistory, Workspace]}
+                      for model in [Application, Override, StatusHistory, Workspace, Category, CategoryMembership, Document]}
             fingerprint = hashlib.sha256(json.dumps(domain, sort_keys=True, default=str).encode()).hexdigest()
             return JsonResponse({"applications": rows, "domain_fingerprint": fingerprint})
 
@@ -200,6 +218,8 @@ def main():
                                  "detail_workspace": detail_workspace.pk, "detail_app": detail_app.pk,
                                  "creation_workspace": creation_workspace.pk, "creation_category": creation_category.pk,
                                  "edit_workspace": edit_workspace.pk, "edit_app": edit_app.pk,
+                                 "browse_workspace": browse_workspace.pk,
+                                 "browse_apps": {key: app.pk for key, app in browse_apps.items()},
                                  "attention_workspace": attention_workspace.pk, "attention_due": attention_due.pk,
                                  "attention_quiet": attention_quiet.pk, "attention_both": attention_both.pk,
                                  "foreign_category": foreign_category.pk,
