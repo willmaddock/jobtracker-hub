@@ -22,10 +22,13 @@ from __future__ import annotations
 
 import hashlib
 import re
+from dataclasses import dataclass
 
+from django.db import transaction
 from django.shortcuts import get_object_or_404
+from rest_framework.exceptions import NotFound
 
-from .models import Document
+from .models import Document, DocumentOverride
 
 
 def get_owned_document(workspace, document_id: int) -> Document:
@@ -98,6 +101,84 @@ def effective_doc_type(document: Document) -> str:
     if override is not None and override.doc_type_override:
         return override.doc_type_override
     return document.doc_type
+
+
+@dataclass(frozen=True)
+class DocumentMutationResult:
+    """Internal authorized object, not a response payload or storage reference."""
+    document: Document
+    unchanged: bool
+
+
+def _locked_document(actor, workspace, document_id):
+    from applications.creation import lock_workspace
+    from core.lifecycle import locked_resource, require_live
+
+    # HTTP callers must also enforce session authentication, completed MFA and
+    # CSRF at their existing request boundary. Recheck ownership here rather
+    # than trusting an object/ID supplied by a caller or a stale Workspace owner.
+    if not getattr(actor, 'is_authenticated', False) or not actor.is_active:
+        raise NotFound()
+    lock_workspace(actor, workspace)
+    document = locked_resource(workspace, 'documents', document_id)
+    require_live(document)
+    return document
+
+
+def rename_document(*, actor, workspace, document_id: int, data) -> DocumentMutationResult:
+    """Rename metadata under the existing Workspace -> Application -> Document gate.
+
+    Accept the existing new_filename input contract, including its validation.
+    Preserve storage identity/bytes and derive exactly once for a changed name.
+    Services never serialize a file or generate a URL. Derivation may read bytes
+    and maintain caches, as before. No optimistic document revision or retry is
+    added: serialized stale submissions can still overwrite earlier metadata.
+    """
+    from applications.derivation import derive_application
+    from .serializers import DocumentRenameSerializer
+
+    with transaction.atomic():
+        document = _locked_document(actor, workspace, document_id)
+        serializer = DocumentRenameSerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        new_filename = serializer.validated_data['new_filename']
+        if new_filename == document.filename:
+            return DocumentMutationResult(document, unchanged=True)
+        document.filename = new_filename
+        document.ext = '.' + new_filename.rsplit('.', 1)[-1].lower() if '.' in new_filename else ''
+        document.doc_type = classify_doc_type(new_filename)
+        document.save(update_fields=['filename', 'ext', 'doc_type'])
+        document._state.fields_cache.pop('override', None)
+        derive_application(actor=actor, workspace=workspace, application_id=document.application_id)
+        return DocumentMutationResult(document, unchanged=False)
+
+
+def correct_document_classification(*, actor, workspace, document_id: int, data) -> DocumentMutationResult:
+    """Set/clear the existing correction; do not change detected classification.
+
+    Preserve the API's CharField/null/blank semantics and no-op behavior. Native
+    forms can restrict choices to supported values without changing this legacy
+    contract. Authentication/MFA/CSRF remain mandatory at the request boundary.
+    As with rename, changed metadata derives once; no-op corrections do not.
+    """
+    from applications.derivation import derive_application
+    from .serializers import DocumentOverrideWriteSerializer
+
+    with transaction.atomic():
+        document = _locked_document(actor, workspace, document_id)
+        serializer = DocumentOverrideWriteSerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        value = serializer.validated_data.get('doc_type_override') or None
+        existing = getattr(document, 'override', None)
+        if (existing.doc_type_override if existing else None) == value:
+            return DocumentMutationResult(document, unchanged=True)
+        if value:
+            DocumentOverride.objects.update_or_create(document=document, defaults={'doc_type_override': value})
+        else:
+            DocumentOverride.objects.filter(document=document).delete()
+        document._state.fields_cache.pop('override', None)
+        derive_application(actor=actor, workspace=workspace, application_id=document.application_id)
+        return DocumentMutationResult(document, unchanged=False)
 
 
 def sha256_of(uploaded_file) -> str:

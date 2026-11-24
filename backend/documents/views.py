@@ -1,22 +1,17 @@
 """Document workflows. Native categories live in category_views/category_services."""
 from __future__ import annotations
 
+from django.db import transaction
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from core.workspace_scope import WorkspaceScopedMixin, scoped_duplicate_counts
 
-from .models import Document, DocumentOverride
-from applications.derivation import derive_application
-from core.lifecycle import locked_resource
-from .serializers import (
-    DocumentOverrideWriteSerializer,
-    DocumentRenameSerializer,
-    DocumentSerializer,
-)
-from .services import classify_doc_type
-from core.lifecycle import LifecycleContentionMixin, require_live, workspace_mutation
+from .models import Document
+from .serializers import DocumentSerializer
+from .services import correct_document_classification, rename_document
+from core.lifecycle import LifecycleContentionMixin
 
 class DocumentViewSet(LifecycleContentionMixin, WorkspaceScopedMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     """Metadata / rename / override for a single Document, all reached
@@ -39,56 +34,24 @@ class DocumentViewSet(LifecycleContentionMixin, WorkspaceScopedMixin, mixins.Ret
         return DocumentSerializer(document, context={"duplicate_counts": counts}).data
 
     @action(detail=True, methods=["post"])
-    @workspace_mutation
     def rename(self, request, pk=None, **kwargs):
-        """Renames the file in place. doc_type is recomputed from the
-        new filename via the same classify_doc_type rules used at
-        upload time -- a rename is usually exactly how you'd fix a
-        file the classifier couldn't read on its own. Unlike the
-        original, no relpath-rekey step is needed for any existing
-        doc-type override: DocumentOverride is a straight FK to this
-        Document row, so it just carries over automatically.
-        """
-        document = locked_resource(self.get_workspace(), "documents", pk)
-        require_live(document)
-        serializer = DocumentRenameSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        new_filename = serializer.validated_data["new_filename"]
-        if new_filename == document.filename:
-            return Response({"ok": True, "id": document.id, "unchanged": True})
-
-        document.filename = new_filename
-        document.ext = "." + new_filename.rsplit(".", 1)[-1].lower() if "." in new_filename else ""
-        document.doc_type = classify_doc_type(new_filename)
-        document.save(update_fields=["filename", "ext", "doc_type"])
-        document._state.fields_cache.pop("override", None)
-        derive_application(actor=request.user, workspace=self.get_workspace(), application_id=document.application_id)
-        return Response(self._serialize(document))
+        """Keep the legacy response, including the unchanged-name shortcut."""
+        # Keep serialization inside the original response-wide transaction.
+        # The shared service owns the Workspace gate for API and native callers.
+        with transaction.atomic():
+            result = rename_document(actor=request.user, workspace=self.get_workspace(),
+                                     document_id=pk, data=request.data)
+            if result.unchanged:
+                return Response({"ok": True, "id": result.document.pk, "unchanged": True})
+            return Response(self._serialize(result.document))
 
     @action(detail=True, methods=["post"])
-    @workspace_mutation
     def override(self, request, pk=None, **kwargs):
-        """Manual doc-type correction for a file the filename-based
-        classifier can't disambiguate on its own. Never touches the
-        stored file itself.
-        """
-        document = locked_resource(self.get_workspace(), "documents", pk)
-        require_live(document)
-        serializer = DocumentOverrideWriteSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        value = serializer.validated_data.get("doc_type_override") or None
-        existing = getattr(document, "override", None)
-        if (existing.doc_type_override if existing else None) == value:
-            return Response(self._serialize(document))
-        if value:
-            DocumentOverride.objects.update_or_create(
-                document=document, defaults={"doc_type_override": value}
-            )
-        else:
-            DocumentOverride.objects.filter(document=document).delete()
-        document._state.fields_cache.pop("override", None)
-        derive_application(actor=request.user, workspace=self.get_workspace(), application_id=document.application_id)
-        return Response(self._serialize(document))
+        """The API still serializes a full Document even for a no-op correction."""
+        with transaction.atomic():
+            result = correct_document_classification(actor=request.user, workspace=self.get_workspace(),
+                                                     document_id=pk, data=request.data)
+            return Response(self._serialize(result.document))
 
 
 class LegacyDocumentDeletionViewSet(viewsets.GenericViewSet):
