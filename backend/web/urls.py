@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import account_views, application_create_views, application_edit_views, application_views, attention_views, browse_views, category_views, document_mutation_views, document_views, views
+from . import account_views, application_create_views, application_edit_views, application_views, attention_views, browse_views, category_views, company_views, document_mutation_views, document_views, views
 
 app_name = "web"
 
@@ -12,6 +12,9 @@ urlpatterns = [
     path("w/<int:workspace_id>/pipeline/", views.pipeline, name="pipeline"),
     path("w/<int:workspace_id>/attention/", attention_views.attention, name="attention"),
     path("w/<int:workspace_id>/browse/", browse_views.browse, name="browse"),
+    path("w/<int:workspace_id>/companies/", company_views.library, name="companies"),
+    path("w/<int:workspace_id>/companies/records/<int:application_id>/", company_views.detail, name="company-detail"),
+    path("w/<int:workspace_id>/companies/records/<int:application_id>/alias/", company_views.alias, name="company-alias"),
     path("w/<int:workspace_id>/categories/", category_views.library, name="categories"),
     path("w/<int:workspace_id>/categories/new/", category_views.manage, name="category-create"),
     path("w/<int:workspace_id>/categories/<int:category_id>/", category_views.detail, name="category-detail"),

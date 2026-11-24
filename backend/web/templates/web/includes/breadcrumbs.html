@@ -1,8 +1,10 @@
-<nav class="breadcrumbs{% if application_detail or application_create or application_edit or attention_page or browse_page or document_page or category_page %} detail-breadcrumbs{% endif %}" aria-label="Breadcrumb">
+<nav class="breadcrumbs{% if application_detail or application_create or application_edit or attention_page or browse_page or document_page or category_page or company_page %} detail-breadcrumbs{% endif %}" aria-label="Breadcrumb">
   <ol>
     {% if workspace %}
       <li><a href="{% url 'web:pipeline' workspace.pk %}" title="{{ workspace.name }}">{{ workspace.name }}</a></li>
-      {% if category_page %}
+      {% if company_page %}
+        {% if company_detail or company_manage %}<li><a href="{{ companies_href }}">Companies</a></li><li aria-current="page"><span class="breadcrumb-current">{% if company_manage %}Display alias{% else %}Company group{% endif %}</span></li>{% else %}<li aria-current="page"><span class="breadcrumb-current">Companies</span></li>{% endif %}
+      {% elif category_page %}
         {% if category_detail or category_manage or membership_page %}<li><a href="{{ categories_href }}">Categories</a></li><li aria-current="page"><span class="breadcrumb-current">{% if category_detail %}Category detail{% elif membership_page %}Organize category{% else %}{{ form_title }}{% endif %}</span></li>{% else %}<li aria-current="page"><span class="breadcrumb-current">Categories</span></li>{% endif %}
       {% elif document_page %}
         {% if document_metadata %}<li><a href="{{ library_href }}">Document Library</a></li><li aria-current="page"><span class="breadcrumb-current">{% if document_management %}{{ form_title }}{% else %}Document metadata{% endif %}</span></li>

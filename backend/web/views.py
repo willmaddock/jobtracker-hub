@@ -29,6 +29,7 @@ NAV = [
     ("attention", "Needs Attention", "M12 3l10 18H2zM12 10v5M12 18h.01", True),
     ("documents", "Document Library", "M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h6", True),
     ("categories", "Categories", "M3 6h7l2 3h9v11H3z", True),
+    ("companies", "Companies", "M3 21V7h10v14M13 11h8v10M6 11h4M6 15h4M16 15h2", True),
     ("browse", "Browse by Section", "M3 6a2 2 0 012-2h4l2 3h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z", True),
     ("search-hub", "Search Hub", "M12 8v4M12 12l-6 5M12 12l6 5M12 4m-2 0a2 2 0 104 0 2 2 0 10-4 0M5 19m-2 0a2 2 0 104 0 2 2 0 10-4 0M19 19m-2 0a2 2 0 104 0 2 2 0 10-4 0", False),
     ("email-sync", "Email Sync", "M3 5h18v14H3zM3 7l9 6 9-6", False),

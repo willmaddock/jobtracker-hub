@@ -1,0 +1,7 @@
+{% extends 'web/base.html' %}
+{% block title %}{{ company_name|default:'Company not provided' }} · JobTracker Hub{% endblock %}
+{% block content %}<div class="company-page company-detail">
+  <a class="detail-back company-back" href="{{ companies_href }}">← Back to Companies</a><header><p class="eyebrow">Company display group · {{ workspace.name }}</p><h1>{{ company_name|default:'Company not provided' }}</h1><p class="sub">Current included records sharing this effective display name. Display groups may change when aliases change.</p></header>
+  <nav class="company-actions"><a class="btn" href="{{ browse_href }}">Browse sections</a><a class="btn" href="{{ categories_href }}">Categories</a></nav>
+  <ul class="company-records" aria-label="Associated records">{% for row in members %}<li class="card company-record" data-record-id="{{ row.id }}"><h2>{{ row.role_label|default:'No role or label provided' }}</h2><p>Original company label: <span class="company-original">{{ row.company|default:'Not provided' }}</span></p><p class="sub">{{ row.section_label }}{% if row.archived %} · Archived{% endif %}</p><div class="company-actions">{% if row.detail_href %}<a class="btn company-application" href="{{ row.detail_href }}">View application</a>{% endif %}<a class="btn company-alias-open" href="{{ row.alias_href }}">Manage display alias</a><a href="{{ row.browse_href }}">View record section</a></div></li>{% endfor %}</ul>
+</div>{% endblock %}

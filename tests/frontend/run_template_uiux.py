@@ -1276,6 +1276,88 @@ def main():
             viewport(first,1440)
             check('UI08A category writes never use document storage',
                   "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.document_storage_attempts.length===0 && x.document_bytes_unchanged && x.document_key_unchanged)",first)
+            # UI-08B: company names are display groups over existing record IDs.
+            # The native form uses unchanged API transport; no Manage/file payload.
+            companies_path = f"/app/w/{info['company_workspace']}/companies/"
+            companies_url = origin + companies_path
+            company_detail_url = companies_url + f"records/{info['company_main']}/"
+            company_alias_url = company_detail_url + 'alias/'
+            company_before = first.evaluate("fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint)")
+            company_invariants = first.evaluate("fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.company_invariants_fingerprint)")
+            first.navigate(origin+f"/app/w/{info['company_workspace']}/browse/")
+            first.click('.browse-companies');first.wait("!!document.querySelector('.company-library')")
+            check('UI08B Browse opens Companies with live display groups and separate attempt counts',
+                  "document.querySelector('.ni[aria-current=page]').getAttribute('aria-label')==='Companies' && document.querySelectorAll('.company-record').length===4 && document.body.innerText.includes('2 included records') && document.body.innerText.includes('Fictional Acme Group') && !['PERSONAL COMPANY','ARCHIVED COMPANY','TRASH COMPANY','UNLINKED COMPANY'].some(x=>document.body.innerText.includes(x))",first)
+            check('UI08B existing similarity suggestions remain advisory and metadata only',
+                  "document.querySelector('.company-suggestion').textContent.includes('FICTIONAL, ACME') && document.body.innerText.includes('suggestions are advisory') && !document.querySelector('.company-page iframe,.company-page embed,.company-page input[type=file],.company-page [download]')",first)
+            first.evaluate("document.querySelector('#company-search').value='acme group';true")
+            first.click('.company-filters button');first.wait("document.querySelectorAll('.company-record').length===1")
+            check('UI08B company search matches effective and original labels within visibility',
+                  "new URLSearchParams(location.search).get('q')==='acme group' && document.querySelector('.company-record').textContent.includes('Fictional Acme')",first)
+            first.evaluate("document.querySelector('.company-open').focus()")
+            first.key('Enter');first.wait("!!document.querySelector('.company-detail')")
+            check('UI08B keyboard opens associated attempts without inventing company identity or merging records',
+                  "document.querySelectorAll('.company-record').length===2 && document.querySelectorAll('.company-original').length===2 && [...document.querySelectorAll('.company-original')].every(e=>e.textContent==='Fictional Acme') && document.querySelector('.company-back').search==='?q=acme+group'",first)
+            first.click('.company-application');first.wait("!!document.querySelector('.application-detail')")
+            first.click('.application-company-link');first.wait("!!document.querySelector('.company-detail')")
+            check('UI08B Application Detail returns to a valid company group without implicit archive inclusion',
+                  "location.href==="+json.dumps(company_detail_url)+" && !new URLSearchParams(location.search).has('archived')",first)
+            first.navigate(companies_url+'?archived=1&personal=1')
+            check('UI08B explicit visibility includes archived and Personal groups but excludes Trash and orphan aliases',
+                  "document.querySelectorAll('.company-record').length===6 && document.body.innerText.includes('PERSONAL COMPANY DISPLAY') && document.body.innerText.includes('ARCHIVED COMPANY DISPLAY') && !document.body.innerText.includes('TRASH COMPANY DISPLAY') && !document.body.innerText.includes('UNLINKED COMPANY DISPLAY')",first)
+            first.navigate(companies_url+f"records/{info['company_credential']}/")
+            check('UI08B non-Application company associations offer Browse without unsupported detail routes',
+                  "!document.querySelector('.company-application') && document.body.innerText.includes('Credentials') && !document.querySelector('.company-detail [href*=\"/applications/\"]')",first)
+            first.navigate(companies_url+f"records/{info['company_spaced']}/alias/")
+            check('UI08B unaddressable retained labels remain read only without silent trimming to another source',
+                  "!!document.querySelector('.company-unavailable') && !document.querySelector('#company-alias-form') && document.body.innerText.includes('cannot address this retained label exactly')",first)
+            first.navigate(company_alias_url)
+            first.wait("!document.querySelector('.company-form button[value=set]').disabled")
+            check('UI08B metadata navigation and alias form GETs preserve all domain state',
+                  "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint==="+json.dumps(company_before)+" && x.company_mutation_requests===0 && x.document_storage_attempts.length===0)",first)
+            first.click('.company-form button[value=set]')
+            check('UI08B no alias request occurs before explicit workspace-wide confirmation',
+                  "document.activeElement.id==='id_confirmed' && document.querySelector('#id_confirmed').getAttribute('aria-invalid')==='true' && fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.company_mutation_requests===0)",first)
+            first.evaluate("document.querySelector('#id_canonical').value='';true")
+            first.click('#id_confirmed');first.click('.company-form button[value=set]')
+            first.wait("document.querySelector('#id_canonical').getAttribute('aria-invalid')==='true'")
+            check('UI08B API validation errors retain input and provide associated accessible feedback',
+                  "document.querySelector('#id_canonical').value==='' && document.activeElement.id==='id_canonical' && document.querySelector('#id_canonical_errors').textContent.length>0 && document.querySelector('#id_canonical').getAttribute('aria-describedby').split(' ').every(id=>document.getElementById(id)) && !document.querySelector('.company-form button[value=set]').disabled",first)
+            first.evaluate("let field=document.querySelector('#id_canonical');field.value='Fictional Browser Group';field.dispatchEvent(new Event('input',{bubbles:true}));true")
+            check('UI08B correcting alias feedback never automatically resubmits or retains obsolete consent',
+                  "!document.querySelector('#id_canonical').hasAttribute('aria-invalid') && !document.querySelector('#id_confirmed').checked && document.querySelector('#id_canonical_errors').textContent==='' && fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.company_mutation_requests===1)",first)
+            first.click('#id_confirmed');first.click('.company-form button[value=set]');first.wait("!!document.querySelector('.company-detail')")
+            check('UI08B one deliberate existing API save changes display only and preserves separate original labels',
+                  "location.href==="+json.dumps(company_detail_url)+" && document.querySelector('h1').textContent==='Fictional Browser Group' && document.querySelectorAll('.company-record').length===2 && [...document.querySelectorAll('.company-original')].every(e=>e.textContent==='Fictional Acme') && fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.company_mutation_requests===2 && x.company_invariants_fingerprint==="+json.dumps(company_invariants)+")",first)
+            first.navigate(company_alias_url);first.wait("!document.querySelector('.company-form button[value=set]').disabled")
+            first.evaluate("document.querySelector('#id_canonical').value='Fictional Acme';true")
+            first.click('#id_confirmed');first.click('.company-form button[value=set]');first.wait("!!document.querySelector('.company-detail')")
+            check('UI08B source-equals-canonical API no-op is displayed truthfully rather than claimed as alias removal',
+                  "document.querySelector('h1').textContent==='Fictional Browser Group' && fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.company_mutation_requests===3)",first)
+            first.navigate(company_alias_url);first.wait("!document.querySelector('.company-form button[value=remove]').disabled")
+            first.click('#id_confirmed');first.click('.company-form button[value=remove]');first.wait("!!document.querySelector('.company-detail')")
+            check('UI08B explicit alias removal restores original display without changing records categories documents or state',
+                  "document.querySelector('h1').textContent==='Fictional Acme' && fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.company_mutation_requests===4 && x.company_invariants_fingerprint==="+json.dumps(company_invariants)+" && x.document_storage_attempts.length===0)",first)
+            first.navigate(company_alias_url)
+            ax=first.command('Accessibility.getFullAXTree')['nodes']
+            check('UI08B alias fields expose accessible names',
+                  json.dumps(all(any(n.get('name',{}).get('value')==name for n in ax) for name in ['Canonical display name','I reviewed this workspace-wide display change.'])),first)
+            for theme in ['light','dark']:
+                first.click('#account-trigger');first.click('[data-theme-set='+theme+']');first.key('Escape')
+                for width in [1440,390,320]:
+                    viewport(first,width,900)
+                    for kind,target in [('library',companies_url),('detail',company_detail_url),('alias',company_alias_url)]:
+                        first.navigate(target)
+                        check('UI08B '+kind+' fits '+theme+' '+str(width),
+                              "document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll('.company-page input:not([type=hidden]),.company-page .btn')].every(e=>e.getBoundingClientRect().right<=innerWidth)",first)
+                        if kind=='alias':
+                            first.evaluate("document.querySelector('#id_canonical').focus()")
+                            first.key('Tab')
+                            check('UI08B alias confirmation has visible keyboard focus '+theme+' '+str(width),
+                                  "document.activeElement.id==='id_confirmed' && getComputedStyle(document.activeElement).outlineStyle!=='none'",first)
+                        first.evaluate('window.scrollTo(0,0)')
+                        shot(first,'ui08b-'+kind+'-'+theme+'-'+str(width),full_page=True)
+            viewport(first,1440)
             first.navigate(url)  # Restore the original workspace for the account-menu regression below.
 
             profile_url = origin + f"/app/account/profile/?workspace={info['workspace']}"
@@ -1551,6 +1633,17 @@ def main():
                               "document.activeElement.id==="+json.dumps('id_section' if kind=='edit' else 'id_confirmed'),zoomed)
                     zoomed.evaluate('window.scrollTo(0,0)')
                     shot(zoomed,'ui08a-'+kind+'-zoom200-'+str(width),full_page=True)
+                for kind,target in [('library',companies_url),('detail',company_detail_url),('alias',company_alias_url)]:
+                    zoomed.navigate(target)
+                    check('UI08B '+kind+' fits measured actual 200% zoom at width '+str(width),
+                          "devicePixelRatio===2 && document.documentElement.scrollWidth<=innerWidth && !!document.querySelector('.company-page')",zoomed)
+                    if kind=='alias':
+                        zoomed.evaluate("document.querySelector('#id_canonical').focus()")
+                        zoomed.key('Tab')
+                        check('UI08B alias keeps keyboard access at 200% width '+str(width),
+                              "document.activeElement.id==='id_confirmed'",zoomed)
+                    zoomed.evaluate('window.scrollTo(0,0)')
+                    shot(zoomed,'ui08b-'+kind+'-zoom200-'+str(width),full_page=True)
                 zoomed.navigate(detail_url)
             (artifacts / 'ui04a-zoom-measurements.json').write_text(json.dumps(zoom_measurements, indent=2))
 

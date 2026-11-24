@@ -64,7 +64,7 @@ def main():
         from django.urls import include, path
         from django.utils import timezone
         from accounts.models import User, Workspace
-        from applications.models import Application, Override, StatusHistory
+        from applications.models import Application, CompanyAlias, Override, StatusHistory
         from core.models import ApplicationRequestIntent
         from documents.models import Category, CategoryMembership, Document, DocumentOverride, DocumentExtraction
 
@@ -234,6 +234,21 @@ def main():
         category_trash = Application.objects.create(workspace=category_workspace, section='applications', company='TRASH ORGANIZATION RECORD', trashed_at=timezone.now())
         for app in (category_app, category_credential, category_personal, category_archived, category_trash):
             CategoryMembership.objects.create(application=app, category=category_main)
+        company_workspace = Workspace.objects.create(owner=owner, name='Native company aliases')
+        company_main = Application.objects.create(workspace=company_workspace, section='applications', company='Fictional Acme', role_label='Company analyst')
+        Application.objects.create(workspace=company_workspace, section='applications', company='Fictional Acme', role_label='Company analyst')
+        Application.objects.create(workspace=company_workspace, section='applications', company='FICTIONAL, ACME', role_label='Another attempt')
+        company_credential = Application.objects.create(workspace=company_workspace, section='credentials', company='Company credential')
+        company_spaced = Application.objects.create(workspace=company_workspace, section='credentials', company=' Retained company label ')
+        Application.objects.create(workspace=company_workspace, section='personal', company='PERSONAL COMPANY ONLY')
+        company_archived = Application.objects.create(workspace=company_workspace, section='applications', company='ARCHIVED COMPANY ONLY')
+        Override.objects.create(application=company_archived, archived=True)
+        Application.objects.create(workspace=company_workspace, section='applications', company='TRASH COMPANY ONLY', trashed_at=timezone.now())
+        for raw, canonical in [('Fictional Acme','Fictional Acme Group'),('PERSONAL COMPANY ONLY','PERSONAL COMPANY DISPLAY'),
+                               ('ARCHIVED COMPANY ONLY','ARCHIVED COMPANY DISPLAY'),('TRASH COMPANY ONLY','TRASH COMPANY DISPLAY'),
+                               ('UNLINKED COMPANY ALIAS','UNLINKED COMPANY DISPLAY')]:
+            CompanyAlias.objects.create(workspace=company_workspace, alias=raw, canonical=canonical)
+        company_requests = []
         mfa_info = {}
         if args.mfa_required:
             from accounts import mfa, totp
@@ -261,9 +276,12 @@ def main():
                              "next_action": override.next_action if override else None,
                              "activity_override": str(override.activity_override) if override else None})
             domain = {model._meta.label: list(model.objects.order_by("pk").values())
-                      for model in [Application, Override, StatusHistory, Workspace, Category, CategoryMembership, Document, DocumentOverride, DocumentExtraction, ApplicationRequestIntent]}
+                      for model in [Application, CompanyAlias, Override, StatusHistory, Workspace, Category, CategoryMembership, Document, DocumentOverride, DocumentExtraction, ApplicationRequestIntent]}
             fingerprint = hashlib.sha256(json.dumps(domain, sort_keys=True, default=str).encode()).hexdigest()
+            invariants = {key:value for key,value in domain.items() if key != CompanyAlias._meta.label}
             return JsonResponse({"applications": rows, "domain_fingerprint": fingerprint,
+                                 "company_invariants_fingerprint": hashlib.sha256(json.dumps(invariants,sort_keys=True,default=str).encode()).hexdigest(),
+                                 "company_mutation_requests":len(company_requests),
                                  "document_derivations": len(derivation_calls), "derivation_storage": derivation_storage,
                                  "document_bytes_unchanged": mutation_file.read_bytes() == mutation_content,
                                  "document_key_unchanged": Document.objects.get(pk=mutation_document.pk).file.name == mutation_key,
@@ -293,6 +311,8 @@ def main():
                                  "category_workspace": category_workspace.pk, "category_main": category_main.pk,
                                  "category_other": category_other.pk, "category_app": category_app.pk,
                                  "category_credential": category_credential.pk,
+                                 "company_workspace":company_workspace.pk, "company_main":company_main.pk,
+                                 "company_credential":company_credential.pk, "company_spaced":company_spaced.pk,
                                  "credential_document": credential_document.pk, "personal_document": personal_document.pk,
                                  "archived_document": archived_document.pk, "trashed_document": trashed_document.pk,
                                  "parent_trashed_document": parent_trashed_document.pk,
@@ -321,7 +341,14 @@ def main():
             def log_message(self, *args):
                 pass
 
-        application = get_wsgi_application()
+        django_application = get_wsgi_application()
+
+        def application(environ, start_response):
+            if environ.get('REQUEST_METHOD') == 'POST' and environ.get('PATH_INFO') in {
+                    f'/api/workspaces/{company_workspace.pk}/manage/merge/',
+                    f'/api/workspaces/{company_workspace.pk}/manage/unmerge/'}:
+                company_requests.append(environ['PATH_INFO'])
+            return django_application(environ, start_response)
         with ExitStack() as storage_guards, make_server("127.0.0.1", args.port, application, server_class=Server, handler_class=Quiet) as server:
             # Read-only pages retain the strict storage sentinels. Only the existing
             # real derivation of the dedicated mutation fixture may read its bytes.

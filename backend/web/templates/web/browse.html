@@ -4,6 +4,7 @@
 <div class="browse-page">
   <header><p class="eyebrow">{{ workspace.name }}</p><h1>Browse by Section</h1><p class="sub" id="browse-scope">Record summaries in this workspace. Trashed records are excluded. Document delivery is unavailable here. Named categories organize records separately from these sections.</p></header>
   <a class="btn browse-categories" href="{% url 'web:categories' workspace.pk %}{{ query_state.url }}">Manage categories</a>
+  <a class="btn browse-companies" href="{% url 'web:companies' workspace.pk %}{% if query_state.archived or query_state.personal %}?{% endif %}{% if query_state.archived %}archived=1{% if query_state.personal %}&amp;{% endif %}{% endif %}{% if query_state.personal %}personal=1{% endif %}">Companies</a>
   <nav class="browse-sections" aria-label="Record sections">
     {% for section in sections %}<a class="card browse-section{% if section.active %} active{% endif %}" href="{{ section.href }}"{% if section.active %} aria-current="page"{% endif %}><span>{{ section.label }}</span><span class="sub">{% if section.withheld %}Not included{% else %}{{ section.count }} record{{ section.count|pluralize }}{% endif %}</span></a>{% endfor %}
   </nav>

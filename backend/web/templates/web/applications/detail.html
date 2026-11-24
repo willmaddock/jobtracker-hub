@@ -15,6 +15,7 @@
     </nav>
     <a class="btn application-edit-link" href="{% url 'web:application-edit' workspace.pk application.id %}{% pipeline_query selected=application.id %}">Edit application</a>
     <a class="btn application-category-link" href="{% url 'web:application-category' workspace.pk application.id %}{% pipeline_query selected=application.id %}">Organize category</a>
+    {% if application.archived and not query_state.archived %}<a class="btn application-company-link" href="{% url 'web:companies' workspace.pk %}">Browse companies</a>{% else %}<a class="btn application-company-link" href="{% url 'web:company-detail' workspace.pk application.id %}{% if query_state.archived or query_state.personal %}?{% endif %}{% if query_state.archived %}archived=1{% if query_state.personal %}&amp;{% endif %}{% endif %}{% if query_state.personal %}personal=1{% endif %}">View company group</a>{% endif %}
     {% include 'web/includes/application_summary.html' %}
   {% else %}
     <section class="card stack" aria-labelledby="unavailable-title">
