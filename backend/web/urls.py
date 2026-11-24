@@ -1,12 +1,14 @@
 from django.urls import path
 
-from . import account_views, application_create_views, application_edit_views, application_views, attention_views, browse_views, category_views, company_views, document_mutation_views, document_views, views
+from . import account_views, application_create_views, application_edit_views, application_views, attention_views, browse_views, category_views, company_views, document_mutation_views, document_views, views, workspace_views
 
 app_name = "web"
 
 urlpatterns = [
     path("", views.home, name="home"),
     path("sign-out/", views.sign_out, name="sign-out"),
+    path("workspaces/", workspace_views.library, name="workspaces"),
+    path("workspaces/<int:workspace_id>/rename/", workspace_views.rename, name="workspace-rename"),
     path("account/profile/", account_views.profile, name="profile"),
     path("account/preferences/", account_views.preferences, name="preferences"),
     path("w/<int:workspace_id>/pipeline/", views.pipeline, name="pipeline"),

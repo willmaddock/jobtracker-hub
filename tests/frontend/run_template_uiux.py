@@ -281,7 +281,7 @@ def main():
             second_url = origin + f"/app/w/{info['second']}/pipeline/"
             first.navigate(url)
             check("Pipeline and shared landmarks render", "!!document.querySelector('#main-content .split') && !!document.querySelector('[aria-label=Breadcrumb]')", first)
-            check("Only owned workspace links are present", "!document.body.innerText.includes('PRIVATE EXCLUDED') && document.querySelectorAll('#workspace-panel a').length===" + str(info['owned_workspace_count']), first)
+            check("Only owned workspace links are present", "!document.body.innerText.includes('PRIVATE EXCLUDED') && document.querySelectorAll('#workspace-panel nav a').length===" + str(info['owned_workspace_count'])+" && document.querySelectorAll('#workspace-panel a').length==="+str(info['owned_workspace_count']+1)+" && document.querySelector('.workspace-manage-link').getAttribute('href')==='/app/workspaces/?workspace="+str(info['workspace'])+"'", first)
             check("Account has supported profile/preferences links and one existing sign-out action", "document.querySelectorAll('#account-panel a[href^=\"/app/account/\"]').length===2 && !!document.querySelector('#account-panel a[href^=\"/app/account/profile/\"]') && !!document.querySelector('#account-panel a[href^=\"/app/account/preferences/\"]') && document.querySelectorAll('form[action=\"/app/sign-out/\"]').length===1 && !document.querySelector('a[href*=\"/account/security/\"]')", first)
             shot(first, "desktop-light")
             first.evaluate("document.querySelector('#account-trigger').focus()")
@@ -1358,6 +1358,68 @@ def main():
                         first.evaluate('window.scrollTo(0,0)')
                         shot(first,'ui08b-'+kind+'-'+theme+'-'+str(width),full_page=True)
             viewport(first,1440)
+            # UI-09A: the existing name-only APIs remain the sole workspace writers.
+            workspace_overview = origin+'/app/workspaces/?workspace='+str(info['workspace'])
+            workspace_before=first.evaluate("fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint)")
+            workspace_invariants=first.evaluate("fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.workspace_invariants_fingerprint)")
+            second_location=second.evaluate('location.href')
+            first.navigate(origin+f"/app/w/{info['workspace']}/pipeline/")
+            first.click('#workspace-trigger');first.click('.workspace-manage-link');first.wait("!!document.querySelector('.workspace-library')")
+            check('UI09A owned overview preserves explicit current workspace without revealing another owner',
+                  "location.href==="+json.dumps(workspace_overview)+" && document.querySelectorAll('.workspace-record').length==="+str(info['owned_workspace_count'])+" && document.querySelector('.workspace-open[aria-current=true]').getAttribute('href')==='/app/w/"+str(info['workspace'])+"/pipeline/' && !document.body.innerText.includes('PRIVATE EXCLUDED WORKSPACE') && !document.querySelector('[href*=delete],[href*=transfer]')",first)
+            check('UI09A overview and form reads do not mutate domain data or send workspace requests',
+                  "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint==="+json.dumps(workspace_before)+" && x.workspace_mutation_requests===0)",first)
+            first.evaluate("document.querySelector('.workspace-record[data-workspace-id=\""+str(info['second'])+"\"] .workspace-open').focus()")
+            first.key('Enter');first.wait("location.pathname==='/app/w/"+str(info['second'])+"/pipeline/'")
+            check('UI09A keyboard selection opens only the chosen owned workspace',
+                  "document.body.innerText.includes('SECOND WORKSPACE ONLY') && !document.body.innerText.includes('Northstar Analytics')",first)
+            check('UI09A selecting a workspace does not change another tab',json.dumps(second.evaluate('location.href')==second_location),first)
+            first.navigate(workspace_overview);first.wait("!document.querySelector('#workspace-name-form button').disabled")
+            first.click('#workspace-name-form button')
+            check('UI09A confirmation is accessible and prevents any passive create request',
+                  "document.activeElement.id==='id_confirmed' && document.querySelector('#id_confirmed').getAttribute('aria-invalid')==='true' && fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.workspace_mutation_requests===0)",first)
+            first.click('#id_confirmed');first.click('#workspace-name-form button');first.wait("document.querySelector('#id_name').getAttribute('aria-invalid')==='true'")
+            check('UI09A blank names use real server validation with associated errors and field focus',
+                  "document.activeElement.id==='id_name' && document.querySelector('#id_name').getAttribute('aria-describedby').includes('id_name_errors') && !!document.querySelector('#id_name_errors').textContent && document.querySelector('#workspace-name-status').getAttribute('role')==='alert'",first)
+            first.evaluate("document.querySelector('#id_name').value='Fictional browser workspace';document.querySelector('#id_name').dispatchEvent(new Event('input',{bubbles:true}));true")
+            check('UI09A correcting a name clears obsolete feedback and consent without automatic submission',
+                  "!document.querySelector('#id_name').hasAttribute('aria-invalid') && !document.querySelector('#id_confirmed').checked && document.querySelector('#id_name_errors').textContent==='' && fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.workspace_mutation_requests===1)",first)
+            first.click('#id_confirmed');first.evaluate("document.querySelector('#workspace-name-form button').focus()");first.key('Enter')
+            first.wait("/^\\/app\\/w\\/[1-9]\\d*\\/pipeline\\/$/.test(location.pathname)")
+            new_workspace=first.evaluate("Number(location.pathname.split('/')[3])")
+            check('UI09A successful creation opens the returned owned workspace and retains an empty pipeline',
+                  "document.querySelector('#workspace-trigger').textContent.includes('Fictional browser workspace') && !document.body.innerText.includes('Northstar Analytics') && fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.workspace_mutation_requests===2 && x.workspace_invariants_fingerprint==="+json.dumps(workspace_invariants)+")",first)
+            first.navigate(workspace_overview);first.wait("!document.querySelector('#workspace-name-form button').disabled")
+            first.evaluate("document.querySelector('#id_name').value='Fictional browser workspace';document.querySelector('#id_name').dispatchEvent(new Event('input',{bubbles:true}));true")
+            first.click('#id_confirmed');first.click('#workspace-name-form button');first.wait("/^\\/app\\/w\\/[1-9]\\d*\\/pipeline\\/$/.test(location.pathname)")
+            duplicate_workspace=first.evaluate("Number(location.pathname.split('/')[3])")
+            check('UI09A deliberate duplicate names create separate stable workspace IDs',json.dumps(new_workspace!=duplicate_workspace),first)
+            workspace_rename=origin+f'/app/workspaces/{new_workspace}/rename/?workspace='+str(info['workspace'])
+            first.navigate(workspace_rename);first.wait("!document.querySelector('#workspace-name-form button').disabled")
+            check('UI09A rename distinguishes the target from the retained selection and discloses last-write behavior',
+                  "document.querySelector('#id_name').value==='Fictional browser workspace' && document.body.innerText.includes('saving replaces its current name') && document.querySelector('.workspace-review').getAttribute('href')==="+json.dumps('/app/workspaces/?workspace='+str(info['workspace'])),first)
+            first.evaluate("document.querySelector('#id_name').value='Renamed browser workspace';document.querySelector('#id_name').dispatchEvent(new Event('input',{bubbles:true}));true")
+            first.click('#id_confirmed');first.click('#workspace-name-form button');first.wait("location.href==="+json.dumps(workspace_overview))
+            check('UI09A successful rename preserves original selection and does not rename the same-name workspace',
+                  "document.querySelector('.workspace-record[data-workspace-id=\""+str(new_workspace)+"\"] h2').textContent==='Renamed browser workspace' && document.querySelector('.workspace-record[data-workspace-id=\""+str(duplicate_workspace)+"\"] h2').textContent==='Fictional browser workspace' && document.querySelector('.workspace-open[aria-current=true]').getAttribute('href')==='/app/w/"+str(info['workspace'])+"/pipeline/'",first)
+            check('UI09A four explicit API attempts change only workspace rows, never child data or storage',
+                  "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.workspace_mutation_requests===4 && x.workspace_invariants_fingerprint==="+json.dumps(workspace_invariants)+" && x.document_storage_attempts.length===0)",first)
+            check('UI09A workspace name and confirmation have accessible names',json.dumps(
+                any(n.get('role',{}).get('value')=='textbox' and n.get('name',{}).get('value')=='Workspace name' for n in first.command('Accessibility.getFullAXTree')['nodes']) and
+                any(n.get('role',{}).get('value')=='checkbox' and n.get('name',{}).get('value')=='I reviewed this workspace change.' for n in first.command('Accessibility.getFullAXTree')['nodes'])),first)
+            for theme in ['light','dark']:
+                first.click('#account-trigger');first.click('[data-theme-set='+theme+']');first.key('Escape')
+                for width in [1440,390,320]:
+                    viewport(first,width,900)
+                    for kind,target in [('library',workspace_overview),('rename',workspace_rename)]:
+                        first.navigate(target)
+                        check('UI09A '+kind+' fits '+theme+' '+str(width),
+                              "document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll('.workspace-page input:not([type=hidden]),.workspace-page .btn')].every(e=>e.getBoundingClientRect().right<=innerWidth)",first)
+                        first.evaluate("document.querySelector('#id_name').focus()");first.key('Tab')
+                        check('UI09A '+kind+' keeps visible keyboard confirmation '+theme+' '+str(width),
+                              "document.activeElement.id==='id_confirmed' && getComputedStyle(document.activeElement).outlineStyle!=='none'",first)
+                        first.evaluate('window.scrollTo(0,0)');shot(first,'ui09a-'+kind+'-'+theme+'-'+str(width),full_page=True)
+            viewport(first,1440)
             first.navigate(url)  # Restore the original workspace for the account-menu regression below.
 
             profile_url = origin + f"/app/account/profile/?workspace={info['workspace']}"
@@ -1467,8 +1529,11 @@ def main():
                   "fetch("+json.dumps(attention_url)+").then(r=>new URL(r.url).pathname==='/')",first)
             login(first, "ui01-empty")
             first.navigate(origin + "/app/")
-            check("No-workspace page renders shell without creating data", "document.body.innerText.includes('No tracker yet') && document.querySelectorAll('#workspace-panel a').length===0 && !document.querySelector('a[href*=\"/app/w/\"]')", first)
+            check("No-workspace page renders shell without creating data", "document.body.innerText.includes('No tracker yet') && document.querySelectorAll('#workspace-panel nav a').length===0 && document.querySelectorAll('#workspace-panel a').length===1 && document.querySelector('.workspace-manage-link').getAttribute('href')==='/app/workspaces/' && !document.querySelector('a[href*=\"/app/w/\"]')", first)
             shot(first, "mobile-no-workspace")
+            first.navigate(origin+'/app/workspaces/')
+            check('UI09A users without workspaces have native empty-state creation without implicit creation',
+                  "!!document.querySelector('.workspace-empty') && document.querySelectorAll('.workspace-record').length===0 && !document.querySelector('a[href*=\"/app/w/\"]') && document.body.innerText.includes('No workspaces yet')",first)
             first.navigate(origin + '/app/account/profile/')
             check('Account pages work for users without a workspace', "document.querySelector('dl').textContent.includes('ui01-empty') && !document.querySelector('a[href*=\"/app/w/\"]')", first)
             login(first, 'ui01-private')
@@ -1644,6 +1709,14 @@ def main():
                               "document.activeElement.id==='id_confirmed'",zoomed)
                     zoomed.evaluate('window.scrollTo(0,0)')
                     shot(zoomed,'ui08b-'+kind+'-zoom200-'+str(width),full_page=True)
+                for kind,target in [('library',workspace_overview),('rename',workspace_rename)]:
+                    zoomed.navigate(target)
+                    check('UI09A '+kind+' fits measured actual 200% zoom at width '+str(width),
+                          "devicePixelRatio===2 && document.documentElement.scrollWidth<=innerWidth && !!document.querySelector('.workspace-page')",zoomed)
+                    zoomed.evaluate("document.querySelector('#id_name').focus()");zoomed.key('Tab')
+                    check('UI09A '+kind+' keeps keyboard confirmation at 200% width '+str(width),
+                          "document.activeElement.id==='id_confirmed'",zoomed)
+                    zoomed.evaluate('window.scrollTo(0,0)');shot(zoomed,'ui09a-'+kind+'-zoom200-'+str(width),full_page=True)
                 zoomed.navigate(detail_url)
             (artifacts / 'ui04a-zoom-measurements.json').write_text(json.dumps(zoom_measurements, indent=2))
 

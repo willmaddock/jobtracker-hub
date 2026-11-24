@@ -1,0 +1,8 @@
+{% extends 'web/base.html' %}
+{% block title %}Workspaces · JobTracker Hub{% endblock %}
+{% block content %}<div class="workspace-page workspace-library">
+  <header><p class="eyebrow">Your workspace collection</p><h1>Workspaces</h1><p class="sub">Open one workspace at a time. Each tab keeps its own selection; creating or renaming never moves existing records.</p></header>
+  {% if workspace_records %}<ul class="workspace-records" aria-label="Your workspaces">{% for row in workspace_records %}<li class="card workspace-record" data-workspace-id="{{ row.id }}"><h2><a class="workspace-open" href="{{ row.select_href }}"{% if row.selected %} aria-current="true"{% endif %}>{{ row.name }}</a></h2>{% if row.selected %}<p class="sub">Current workspace in this tab</p>{% endif %}<p class="sub">Workspace {{ row.id }} · Calendar timezone: {{ row.calendar_timezone }}</p><div class="workspace-actions"><a class="btn" href="{{ row.select_href }}">Open workspace</a>{% if row.rename_href %}<a class="btn workspace-rename" href="{{ row.rename_href }}">Rename workspace<span class="sr-only"> {{ row.name }}</span></a>{% else %}<span class="sub" aria-disabled="true">Rename unavailable</span>{% endif %}</div></li>{% endfor %}</ul>
+  {% else %}<section class="card workspace-empty"><h2>No workspaces yet</h2><p>Create your first workspace below. No workspace is created just by opening this page.</p></section>{% endif %}
+  {% include 'web/workspaces/form.html' %}
+</div>{% endblock %}

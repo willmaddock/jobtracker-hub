@@ -1,0 +1,12 @@
+{% load static gateway_forms %}
+{% if workspace_write_available %}
+<section class="card"><h2>{{ form_title }}</h2><p class="sub" id="workspace-write-notice">Names may repeat; workspaces with the same name remain separate. {% if workspace_rename %}Renaming changes only this workspace's name. Other tabs can rename it too; saving replaces its current name.{% else %}Each successful creation makes a separate workspace. Submitting again can create another workspace.{% endif %} If the outcome is uncertain, review the list before opening a fresh form. Leaving or hiding this page ends the form; a request already sent may still complete.</p>
+<form id="workspace-name-form" class="creation-form workspace-form" method="post" action="{{ form_action }}" novalidate aria-describedby="workspace-write-notice">
+  {% csrf_token %}{% gateway_context %}
+  <div id="workspace-name-status" class="creation-errors" role="alert" tabindex="-1" hidden></div>
+  {% for field in form %}<div class="creation-field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}<p class="sub" id="{{ field.id_for_label }}_help">{% if field.name == 'name' %}Use a name up to 255 characters. Leading and trailing spaces are removed.{% else %}Review the name and operation, then confirm before submitting.{% endif %}</p><div class="creation-field-errors" id="{{ field.id_for_label }}_errors"></div></div>{% endfor %}
+  <div class="creation-actions"><button class="btn pri" type="submit" disabled>{{ form_title }}</button><a class="btn workspace-review" href="{{ workspace_overview_href }}">Review workspaces</a>{% if workspace %}<a href="{% url 'web:pipeline' workspace.pk %}">Return to current workspace</a>{% endif %}</div>
+  <noscript><p>Workspace changes require JavaScript. Workspace browsing and selection remain available.</p></noscript>
+</form></section>
+{{ workspace_config|json_script:'workspace-name-config' }}<script src="/workspace-context.js" defer></script><script src="/api-client.js" defer></script><script src="{% static 'web/workspace.js' %}" defer></script>
+{% else %}<section class="card workspace-unavailable"><h2>Rename unavailable</h2><p>Renaming is unavailable in this environment. You can still open and browse your workspaces.</p><a class="btn" href="{{ workspace_overview_href }}">Review workspaces</a></section>{% endif %}

@@ -23,6 +23,7 @@
         </a>
       {% empty %}<p class="panel-note">No workspaces available.</p>{% endfor %}{% endif %}
     </nav>
+    <p class="panel-note"><a class="workspace-manage-link" href="{% url 'web:workspaces' %}{% if workspace %}?workspace={{ workspace.pk }}{% endif %}">Manage or create workspaces</a></p>
     <div class="panel-unavailable-row"><span class="panel-unavailable" aria-disabled="true" title="Coming soon">+ Start Fresh</span><span class="unavailable-label">Unavailable</span></div>
   </div>
 </details>

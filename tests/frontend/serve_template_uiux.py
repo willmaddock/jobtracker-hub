@@ -249,6 +249,7 @@ def main():
                                ('UNLINKED COMPANY ALIAS','UNLINKED COMPANY DISPLAY')]:
             CompanyAlias.objects.create(workspace=company_workspace, alias=raw, canonical=canonical)
         company_requests = []
+        workspace_requests = []
         mfa_info = {}
         if args.mfa_required:
             from accounts import mfa, totp
@@ -279,9 +280,12 @@ def main():
                       for model in [Application, CompanyAlias, Override, StatusHistory, Workspace, Category, CategoryMembership, Document, DocumentOverride, DocumentExtraction, ApplicationRequestIntent]}
             fingerprint = hashlib.sha256(json.dumps(domain, sort_keys=True, default=str).encode()).hexdigest()
             invariants = {key:value for key,value in domain.items() if key != CompanyAlias._meta.label}
+            workspace_invariants = {key:value for key,value in domain.items() if key != Workspace._meta.label}
             return JsonResponse({"applications": rows, "domain_fingerprint": fingerprint,
                                  "company_invariants_fingerprint": hashlib.sha256(json.dumps(invariants,sort_keys=True,default=str).encode()).hexdigest(),
                                  "company_mutation_requests":len(company_requests),
+                                 "workspace_invariants_fingerprint":hashlib.sha256(json.dumps(workspace_invariants,sort_keys=True,default=str).encode()).hexdigest(),
+                                 "workspace_mutation_requests":len(workspace_requests),
                                  "document_derivations": len(derivation_calls), "derivation_storage": derivation_storage,
                                  "document_bytes_unchanged": mutation_file.read_bytes() == mutation_content,
                                  "document_key_unchanged": Document.objects.get(pk=mutation_document.pk).file.name == mutation_key,
@@ -344,6 +348,9 @@ def main():
         django_application = get_wsgi_application()
 
         def application(environ, start_response):
+            if environ.get('REQUEST_METHOD') == 'POST' and (environ.get('PATH_INFO') == '/api/workspaces/' or
+                    (environ.get('PATH_INFO','').startswith('/api/workspaces/') and environ.get('PATH_INFO','').endswith('/rename/'))):
+                workspace_requests.append(environ['PATH_INFO'])
             if environ.get('REQUEST_METHOD') == 'POST' and environ.get('PATH_INFO') in {
                     f'/api/workspaces/{company_workspace.pk}/manage/merge/',
                     f'/api/workspaces/{company_workspace.pk}/manage/unmerge/'}:

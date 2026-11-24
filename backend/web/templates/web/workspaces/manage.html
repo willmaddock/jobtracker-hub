@@ -1,0 +1,3 @@
+{% extends 'web/base.html' %}
+{% block title %}Rename workspace · JobTracker Hub{% endblock %}
+{% block content %}<div class="workspace-page workspace-management"><a class="detail-back" href="{{ workspace_overview_href }}">← Back to Workspaces</a><header><h1>Rename workspace</h1><p class="sub">{{ target_workspace.name }} · Workspace {{ target_workspace.pk }}</p></header>{% include 'web/workspaces/form.html' %}</div>{% endblock %}

@@ -2,7 +2,8 @@
   <ol>
     {% if workspace %}
       <li><a href="{% url 'web:pipeline' workspace.pk %}" title="{{ workspace.name }}">{{ workspace.name }}</a></li>
-      {% if company_page %}
+      {% if workspace_management %}{% if workspace_rename %}<li><a href="{{ workspace_overview_href }}">Workspaces</a></li><li aria-current="page"><span class="breadcrumb-current">Rename workspace</span></li>{% else %}<li aria-current="page"><span class="breadcrumb-current">Workspaces</span></li>{% endif %}
+      {% elif company_page %}
         {% if company_detail or company_manage %}<li><a href="{{ companies_href }}">Companies</a></li><li aria-current="page"><span class="breadcrumb-current">{% if company_manage %}Display alias{% else %}Company group{% endif %}</span></li>{% else %}<li aria-current="page"><span class="breadcrumb-current">Companies</span></li>{% endif %}
       {% elif category_page %}
         {% if category_detail or category_manage or membership_page %}<li><a href="{{ categories_href }}">Categories</a></li><li aria-current="page"><span class="breadcrumb-current">{% if category_detail %}Category detail{% elif membership_page %}Organize category{% else %}{{ form_title }}{% endif %}</span></li>{% else %}<li aria-current="page"><span class="breadcrumb-current">Categories</span></li>{% endif %}
@@ -15,6 +16,6 @@
       {% elif browse_page %}<li aria-current="page"><span class="breadcrumb-current">Browse by Section</span></li>
       {% elif attention_page %}<li aria-current="page"><span class="breadcrumb-current">Follow-ups</span></li>
       {% else %}<li aria-current="page">Applications</li>{% endif %}
-    {% else %}<li aria-current="page">Workspaces</li>{% endif %}
+    {% else %}{% if workspace_rename %}<li><a href="{{ workspace_overview_href }}">Workspaces</a></li><li aria-current="page">Rename workspace</li>{% else %}<li aria-current="page">Workspaces</li>{% endif %}{% endif %}
   </ol>
 </nav>
