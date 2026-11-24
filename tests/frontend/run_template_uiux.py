@@ -146,11 +146,23 @@ def main():
             check(name + " required capture state is visible", required, browser)
         options = {"format": "png"}
         if full_page:
-            size = browser.command('Page.getLayoutMetrics')['cssContentSize']
+            metrics = browser.command('Page.getLayoutMetrics')
+            # captureScreenshot clip uses device-independent coordinates. At
+            # actual page zoom these differ from cssContentSize; CSS dimensions
+            # alone cropped the right/bottom of otherwise correctly laid-out pages.
+            size = metrics['contentSize']
             options.update(captureBeyondViewport=True,
                            clip={"x": 0, "y": 0, "width": size['width'], "height": size['height'], "scale": 1})
         data = browser.command("Page.captureScreenshot", options)["data"]
-        (artifacts / (name + ".png")).write_bytes(base64.b64decode(data))
+        png = base64.b64decode(data)
+        (artifacts / (name + ".png")).write_bytes(png)
+        if full_page and name.startswith('ui07a-') and 'zoom200' in name:
+            capture = {'layout': metrics, 'png_width': int.from_bytes(png[16:20], 'big'),
+                       'png_height': int.from_bytes(png[20:24], 'big')}
+            (artifacts / (name + '-capture.json')).write_text(json.dumps(capture, indent=2))
+            check(name + ' full-page capture covers the measured zoomed page',
+                  json.dumps(capture['png_width'] >= round(size['width']) and
+                             capture['png_height'] >= round(size['height'])), browser)
 
     account_open = """(()=>{
         const panel=document.querySelector('#account-panel'), rect=panel.getBoundingClientRect();
@@ -1017,6 +1029,106 @@ def main():
                   "new URLSearchParams(location.search).get('section')==='personal' && !document.querySelector('[name=personal]').checked && document.querySelector('.browse-empty h3').textContent==='Personal content is not included' && !document.body.innerText.includes('Personal overview fixture')",first)
             first.navigate(url)
 
+            # UI-07A metadata only. Storage methods in this disposable fixture
+            # raise and record every attempt; no real files or services exist.
+            documents_path = f"/app/w/{info['document_workspace']}/documents/"
+            documents_url = origin + documents_path
+            document_detail_path = documents_path + str(info['document']) + '/'
+            document_detail_url = origin + document_detail_path
+            documents_before = first.evaluate("fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint)")
+            first.navigate(origin + f"/app/w/{info['document_workspace']}/pipeline/")
+            first.click('.ni[aria-label="Document Library"]')
+            first.wait("!!document.querySelector('.document-page')")
+            check('UI07A sidebar reaches the native library with the correct workspace and breadcrumb',
+                  "location.pathname==="+json.dumps(documents_path)+" && document.querySelector('h1').textContent==='Document Library' && document.querySelector('.ni[aria-current=page]').getAttribute('aria-label')==='Document Library' && document.querySelector('.breadcrumbs').textContent.includes('Document Library')",first)
+            check('UI07A default library includes only live visible metadata with effective classification',
+                  "document.querySelectorAll('.document-record').length===3 && document.querySelector('[data-document-id=\""+str(info['document'])+"\"]').textContent.includes('Cover letter') && document.querySelector('[data-document-id=\""+str(info['document'])+"\"]').textContent.includes('Manual correction') && !['PERSONAL LIBRARY ONLY','ARCHIVED LIBRARY ONLY','DIRECT TRASH LIBRARY ONLY','PARENT TRASH LIBRARY ONLY','FOREIGN LIBRARY ONLY','INCONSISTENT LIBRARY ONLY'].some(x=>document.body.innerText.includes(x))",first)
+            check('UI07A document names are escaped and path-like display names omit directory components',
+                  "!window.documentInjected && !document.querySelector('.document-record img') && document.querySelector('.document-page').textContent.includes('<img') && document.body.innerText.includes('Shown-name.pdf') && !document.body.innerText.includes('DO NOT DISCLOSE')",first)
+            check('UI07A library provides metadata links without byte delivery or mutation controls',
+                  "![...document.querySelectorAll('.document-page a')].some(a=>a.href.includes('DO-NOT-RESOLVE')||a.href.includes('internal-secret')||a.hasAttribute('download')) && !document.querySelector('.document-page iframe,.document-page embed,.document-page object,.document-page input[type=file],.document-page form[method=post]')",first)
+            first.evaluate("document.querySelector('[data-document-id=\""+str(info['document'])+"\"] .document-open').focus()")
+            first.key('Enter');first.wait("!!document.querySelector('.document-detail')")
+            check('UI07A keyboard opens metadata detail with dates size type and supported association',
+                  "location.pathname==="+json.dumps(document_detail_path)+" && document.querySelector('h1').textContent.includes('Résumé & references') && document.querySelector('.document-facts').textContent.includes('2048 bytes') && document.querySelector('.document-facts').textContent.includes('Evidence event recorded') && document.querySelector('.document-application').pathname==="+json.dumps(f"/app/w/{info['document_workspace']}/applications/{info['document_app']}/"),first)
+            check('UI07A detail withholds storage references hashes extraction and unsupported actions',
+                  "!['DO-NOT-RESOLVE','internal-secret',"+json.dumps('e'*64)+"].some(x=>document.body.innerText.includes(x)) && !document.querySelector('.document-detail iframe,.document-detail embed,.document-detail object,.document-detail [download],.document-detail input[type=file]') && ![...document.querySelectorAll('.document-detail a')].some(a=>/rename|reclassify|preview|download|delete|restore/.test(a.href))",first)
+            first.click('.document-application');first.wait("!!document.querySelector('.application-detail')")
+            check('UI07A association opens existing application detail without changing its navigation contract',
+                  "document.body.innerText.includes('Document company') && new URL(document.querySelector('.detail-back').href).pathname.endsWith('/pipeline/')",first)
+            first.navigate(documents_url)
+            first.evaluate("document.querySelector('#document-search').value='Résumé & references';document.querySelector('#document-type').value='cover_letter';document.querySelector('[name=archived]').checked=true;document.querySelector('[name=personal]').checked=true;true")
+            first.click('.document-filters button');first.wait("document.querySelectorAll('.document-record').length===1")
+            check('UI07A search and effective type filters use authorized metadata',
+                  "document.querySelector('.document-record').dataset.documentId==="+json.dumps(str(info['document']))+" && new URLSearchParams(location.search).get('q')==='Résumé & references' && new URLSearchParams(location.search).get('doc_type')==='cover_letter'",first)
+            first.click('.document-open');first.wait("!!document.querySelector('.document-detail')")
+            check('UI07A metadata back link preserves normalized search type archive and Personal state',
+                  "(()=>{let u=new URL(document.querySelector('.document-back').href);return u.pathname==="+json.dumps(documents_path)+" && u.searchParams.get('q')==='Résumé & references' && u.searchParams.get('doc_type')==='cover_letter' && u.searchParams.get('archived')==='1' && u.searchParams.get('personal')==='1'})()",first)
+            first.click('.document-back');first.wait("!!document.querySelector('.document-filters')")
+            check('UI07A returning to the library restores the filter controls',
+                  "document.querySelector('#document-search').value==='Résumé & references' && document.querySelector('#document-type').value==='cover_letter' && document.querySelector('[name=archived]').checked && document.querySelector('[name=personal]').checked",first)
+            first.navigate(documents_url+'?personal=1&archived=1')
+            check('UI07A explicit archive and Personal inclusion reveal only their authorized metadata',
+                  "document.querySelectorAll('.document-record').length===5 && document.body.innerText.includes('PERSONAL LIBRARY ONLY') && document.body.innerText.includes('ARCHIVED LIBRARY ONLY') && !document.body.innerText.includes('TRASH LIBRARY ONLY')",first)
+            first.click('[data-document-id="'+str(info['personal_document'])+'"] .document-open')
+            first.wait("!!document.querySelector('.document-detail')")
+            check('UI07A Personal detail retains explicit inclusion and no unsupported application destination',
+                  "document.querySelector('h1').textContent==='PERSONAL LIBRARY ONLY.pdf' && new URLSearchParams(document.querySelector('.document-back').search).get('personal')==='1' && !document.querySelector('.document-application')",first)
+            first.navigate(origin + documents_path + str(info['credential_document']) + '/')
+            check('UI07A non-Applications association stays metadata only',
+                  "document.body.innerText.includes('Certificates') && document.body.innerText.includes('Record detail unavailable for this section') && !document.querySelector('.document-application')",first)
+            denied_documents = [info[key] for key in ['foreign_document','trashed_document','parent_trashed_document','inconsistent_document','personal_document']]
+            check('UI07A foreign trashed inconsistent and non-included Personal document IDs fail without disclosure',
+                  "Promise.all("+json.dumps(denied_documents+[999999])+".map(id=>fetch("+json.dumps(documents_path)+"+id+'/').then(async r=>r.status===404 && (await r.text()).includes('Document unavailable')))).then(x=>x.every(Boolean))",first)
+            check('UI07A foreign workspace is denied and HEAD returns metadata headers without a body',
+                  "Promise.all([fetch("+json.dumps(f"/app/w/{info['private']}/documents/")+").then(r=>r.status===404),fetch("+json.dumps(document_detail_path)+",{method:'HEAD'}).then(async r=>r.status===200&&(await r.text())===''&&r.headers.get('Cache-Control').includes('no-store'))]).then(x=>x.every(Boolean))",first)
+            check('UI07A metadata POST is rejected even with valid CSRF',
+                  "(async()=>{let c=await(await fetch('/api/auth/csrf')).json();return(await fetch("+json.dumps(document_detail_path)+",{method:'POST',headers:{'X-CSRFToken':c.csrfToken},body:new URLSearchParams({filename:'Must not rename'})})).status===405})()",first)
+            first.navigate(documents_url+'?q=absent-name')
+            check('UI07A filtered empty state is distinct and offers clear filters',
+                  "document.querySelector('.document-empty h3').textContent==='No documents match these filters' && !!document.querySelector('.document-filters a')",first)
+            first.navigate(origin+f"/app/w/{info['empty_workspace']}/documents/")
+            check('UI07A empty workspace does not invent document records',
+                  "document.querySelector('.document-empty h3').textContent==='No documents to show' && !document.querySelector('.document-record')",first)
+            first.navigate(documents_url+'?doc_type=invalid&archived=true&personal=yes&next=https://outside.invalid/&workspace=999')
+            check('UI07A invalid filters and return URLs do not propagate or enable private sections',
+                  "document.querySelector('#document-type').value==='' && !document.querySelector('[name=personal]').checked && !document.querySelector('[name=archived]').checked && ![...document.querySelectorAll('.document-page a')].some(a=>a.href.includes('outside.invalid')||a.href.includes('workspace=999'))",first)
+            first.navigate(documents_url+'?personal=1&archived=1')
+            first.click('#workspace-trigger');first.click('#workspace-panel a[href^="/app/w/'+str(info['document_second'])+'/documents/"]')
+            first.wait("location.pathname==="+json.dumps(f"/app/w/{info['document_second']}/documents/")+" && !!document.querySelector('.document-page')")
+            check('UI07A workspace switching keeps visibility flags without exposing the previous workspace',
+                  "document.body.innerText.includes('SECOND LIBRARY ONLY') && !document.body.innerText.includes('Résumé & references') && document.querySelector('[name=personal]').checked && document.querySelector('[name=archived]').checked",first)
+            document_tab=tab();viewport(document_tab,1440);document_tab.navigate(documents_url)
+            check('UI07A document tabs retain independent workspaces',
+                  "location.pathname==="+json.dumps(f"/app/w/{info['document_second']}/documents/")+" && document.body.innerText.includes('SECOND LIBRARY ONLY')",first)
+            check('UI07A second tab retains independent Personal visibility',
+                  "location.pathname==="+json.dumps(documents_path)+" && !document.querySelector('[name=personal]').checked && !document.body.innerText.includes('PERSONAL LIBRARY ONLY')",document_tab)
+            first.navigate(documents_url)
+            ax=first.command('Accessibility.getFullAXTree')['nodes']
+            check('UI07A accessibility tree names search classification and visibility controls',
+                  json.dumps(all(any(not node.get('ignored') and node.get('name',{}).get('value')==name for node in ax)
+                                 for name in ['Search names and associated records','Document type','Include archived applications','Include Personal content'])),first)
+            for theme in ['light','dark']:
+                first.click('#account-trigger');first.click('[data-theme-set='+theme+']');first.key('Escape')
+                for width in [1440,390,320]:
+                    viewport(first,width,900)
+                    check('UI07A library controls and cards fit '+theme+' '+str(width),
+                          "document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll('.document-record,.document-filters input[type=search],.document-filters select')].every(e=>e.getBoundingClientRect().right<=innerWidth)",first)
+                    first.evaluate("document.querySelector('#document-search').focus()")
+                    first.key('Tab')
+                    check('UI07A document type has visible keyboard focus '+theme+' '+str(width),
+                          "document.activeElement.id==='document-type' && getComputedStyle(document.activeElement).outlineStyle!=='none'",first)
+                    shot(first,'ui07a-library-'+theme+'-'+str(width),full_page=True)
+                    first.navigate(document_detail_url)
+                    check('UI07A metadata detail and long names fit '+theme+' '+str(width),
+                          "document.documentElement.scrollWidth<=innerWidth && document.querySelector('.document-facts').getBoundingClientRect().right<=innerWidth",first)
+                    shot(first,'ui07a-detail-'+theme+'-'+str(width),full_page=True)
+                    first.navigate(documents_url)
+            viewport(first,1440)
+            check('UI07A all metadata navigation filtering and rejected writes preserve domain state and avoid storage',
+                  "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint==="+json.dumps(documents_before)+" && x.document_storage_attempts.length===0)",first)
+            first.navigate(url)  # Restore the original workspace for the account-menu regression below.
+
             profile_url = origin + f"/app/account/profile/?workspace={info['workspace']}"
             preferences_url = origin + f"/app/account/preferences/?workspace={info['workspace']}"
             viewport(first, 1440)
@@ -1114,6 +1226,8 @@ def main():
             check('Anonymous account requests redirect to existing sign-in', "Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>new URL(r.url).pathname==='/'))).then(x=>x.every(Boolean))", first)
             check('UI04A anonymous detail requests redirect before exposing the record',
                   "fetch(" + json.dumps(detail_url) + ").then(r=>new URL(r.url).pathname==='/')", first)
+            check('UI07A anonymous document pages redirect before exposing metadata',
+                  "Promise.all(["+json.dumps(documents_path)+","+json.dumps(document_detail_path)+"].map(p=>fetch(p).then(r=>new URL(r.url).pathname==='/'))).then(x=>x.every(Boolean))",first)
             check('UI04B anonymous creation page redirects to existing authentication',
                   "fetch(" + json.dumps(create_url) + ").then(r=>new URL(r.url).pathname==='/')", first)
             check('UI04C2 anonymous edit page redirects without exposing records',
@@ -1143,6 +1257,8 @@ def main():
                   json.dumps(pending['status'] == 200 and pending['body'].get('mfa_required') is True) + " && Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>new URL(r.url).pathname==='/'))).then(x=>x.every(Boolean))", guarded)
             check('UI04A pending MFA cannot read an owned detail page',
                   "fetch(" + json.dumps(mfa_info['mfa_detail_path']) + ").then(r=>new URL(r.url).pathname==='/')", guarded)
+            check('UI07A pending MFA cannot read owned document metadata',
+                  "Promise.all(["+json.dumps(mfa_info['mfa_document_path'])+","+json.dumps(mfa_info['mfa_document_path'].rsplit('/',2)[0]+'/')+"].map(p=>fetch(p).then(r=>new URL(r.url).pathname==='/'))).then(x=>x.every(Boolean))",guarded)
             check('UI04B pending MFA cannot reach the creation form',
                   "fetch(" + json.dumps(urlsplit(mfa_info['mfa_detail_path']).path.rsplit('/', 2)[0] + '/new/') + ").then(r=>new URL(r.url).pathname==='/')", guarded)
             check('UI04C2 pending MFA cannot read or submit an edit form',
@@ -1156,6 +1272,8 @@ def main():
                   json.dumps(verified['status'] == 200) + " && Promise.all(['/app/account/profile/','/app/account/preferences/'].map(p=>fetch(p).then(r=>r.status===200&&new URL(r.url).pathname===p))).then(x=>x.every(Boolean))", guarded)
             check('UI04A verified session can read its owned detail page',
                   "fetch(" + json.dumps(mfa_info['mfa_detail_path']) + ").then(async r=>r.status===200&&(await r.text()).includes('VERIFIED DETAIL ONLY'))", guarded)
+            check('UI07A verified MFA admits only owned document metadata',
+                  "fetch("+json.dumps(mfa_info['mfa_document_path'])+").then(async r=>r.status===200&&(await r.text()).includes('VERIFIED DOCUMENT ONLY'))",guarded)
             check('UI05A verified session can read its owned attention page',
                   "fetch("+json.dumps(mfa_info['mfa_detail_path'].split('/applications/')[0]+'/attention/')+").then(async r=>r.status===200&&(await r.text()).includes('Follow-ups &amp; attention'))",guarded)
             check('UI06B verified session can read its owned Browse page',
@@ -1251,6 +1369,18 @@ def main():
                 check('UI06B zoom preserves keyboard filter order at width '+str(width),
                       "document.activeElement.name==='personal' && getComputedStyle(document.activeElement).outlineStyle!=='none'",zoomed)
                 shot(zoomed,'ui06b-zoom200-'+str(width))
+                zoomed.navigate(documents_url)
+                check('UI07A library fits measured actual 200% zoom at width '+str(width),
+                      "devicePixelRatio===2 && document.documentElement.scrollWidth<=innerWidth && !!document.querySelector('.document-filters')",zoomed)
+                zoomed.evaluate("document.querySelector('#document-search').focus()")
+                zoomed.key('Tab')
+                check('UI07A zoom preserves classification keyboard access at width '+str(width),
+                      "document.activeElement.id==='document-type'",zoomed)
+                shot(zoomed,'ui07a-library-zoom200-'+str(width),full_page=True)
+                zoomed.navigate(document_detail_url)
+                check('UI07A metadata detail fits measured actual 200% zoom at width '+str(width),
+                      "devicePixelRatio===2 && document.documentElement.scrollWidth<=innerWidth && !!document.querySelector('.document-facts')",zoomed)
+                shot(zoomed,'ui07a-detail-zoom200-'+str(width),full_page=True)
                 zoomed.navigate(detail_url)
             (artifacts / 'ui04a-zoom-measurements.json').write_text(json.dumps(zoom_measurements, indent=2))
 

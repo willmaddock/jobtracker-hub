@@ -1,0 +1,32 @@
+{% extends 'web/base.html' %}
+{% block title %}Document Library · JobTracker Hub{% endblock %}
+{% block content %}
+<div class="document-page">
+  <header><p class="eyebrow">{{ workspace.name }}</p><h1>Document Library</h1><p class="sub" id="document-scope">Document information in this workspace. Trashed documents and documents in trashed applications are excluded. Personal content is included only when selected.</p></header>
+  <form method="get" class="card document-filters" role="search" aria-label="Document filters" aria-describedby="document-scope">
+    <div><label for="document-search">Search names and associated records</label><input type="search" id="document-search" name="q" value="{{ query_state.q }}"></div>
+    <div><label for="document-type">Document type</label><select id="document-type" name="doc_type"><option value="">All document types</option>{% for key,label in document_types %}<option value="{{ key }}"{% if query_state.doc_type == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <label class="document-check"><input type="checkbox" name="archived" value="1"{% if query_state.archived %} checked{% endif %}> Include archived applications</label>
+    <label class="document-check"><input type="checkbox" name="personal" value="1"{% if query_state.personal %} checked{% endif %}> Include Personal content</label>
+    <button class="btn pri" type="submit">Apply filters</button><a class="btn" href="{{ clear_href }}">Clear filters</a>
+  </form>
+  <section aria-labelledby="documents-title">
+    <h2 id="documents-title">Documents</h2>
+    <p class="sub">{{ documents|length }} document{{ documents|length|pluralize }} shown · Classification, then filename order.</p>
+    {% if documents %}<ul class="document-records" aria-label="Documents">{% for document in documents %}
+      <li class="card document-record" data-document-id="{{ document.id }}">
+        <h3><a class="document-name" href="{{ document.detail_href }}">{{ document.filename }}</a></h3>
+        <p>{{ document.type_label }} · {{ document.classification_origin }} · {{ document.size|filesizeformat }}</p>
+        <p class="sub">{{ document.application_label }} · {{ document.section_label }}{% if document.archived %} · Archived application{% endif %}</p>
+        <p class="sub">Uploaded <time datetime="{{ document.uploaded_at|date:'c' }}">{{ document.uploaded_at|date:'M j, Y' }}</time></p>
+        <a class="btn document-open" href="{{ document.detail_href }}">View metadata<span class="sr-only"> for {{ document.filename }}</span></a>
+      </li>
+    {% endfor %}</ul>
+    {% else %}<div class="card document-empty">
+      {% if empty_state == 'filters' %}<h3>No documents match these filters</h3><p class="sub">Try another name or document type, or clear the filters.</p>
+      {% elif empty_state == 'archived' %}<h3>Documents are in archived applications</h3><p class="sub">Include archived applications to see their document information.</p><a class="btn" href="{{ include_archived_href }}">Include archived applications</a>
+      {% else %}<h3>No documents to show</h3><p class="sub">No live document records are available in the included sections. Personal content remains separate unless included.</p>{% endif %}
+    </div>{% endif %}
+  </section>
+</div>
+{% endblock %}

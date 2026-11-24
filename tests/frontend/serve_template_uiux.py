@@ -4,6 +4,7 @@ All users, sessions, database and media are disposable. The fixture's extra URLs
 exist only in this test process; product routes/views are included unchanged.
 """
 import argparse
+from contextlib import ExitStack
 from datetime import timedelta
 import hashlib
 import json
@@ -14,6 +15,7 @@ from socketserver import ThreadingMixIn
 import sys
 import tempfile
 import time
+from unittest.mock import patch
 from wsgiref.simple_server import WSGIServer, WSGIRequestHandler, make_server
 
 
@@ -61,7 +63,7 @@ def main():
         from django.utils import timezone
         from accounts.models import User, Workspace
         from applications.models import Application, Override, StatusHistory
-        from documents.models import Category, CategoryMembership, Document
+        from documents.models import Category, CategoryMembership, Document, DocumentOverride
 
         call_command("migrate", verbosity=0)  # only the new temporary fixture DB
         owner = User.objects.create_user("ui01-demo", password="disposable-ui01-password",
@@ -173,6 +175,37 @@ def main():
         CategoryMembership.objects.create(application=browse_apps['credentials'], category=browse_category)
         Document.objects.create(workspace=browse_workspace, application=browse_apps['applications'],
             file='never-open/browse-secret.pdf', filename='PRIVATE BROWSE FILENAME.pdf', doc_type='resume', size=1)
+        document_workspace = Workspace.objects.create(owner=owner, name='Document Library & metadata')
+        document_second = Workspace.objects.create(owner=owner, name='Independent document workspace')
+        document_app = Application.objects.create(workspace=document_workspace, section='applications',
+            company='Document company', role_label='Research analyst')
+        document_credential = Application.objects.create(workspace=document_workspace, section='credentials', company='Certificates')
+        document_personal = Application.objects.create(workspace=document_workspace, section='personal', company='Personal records')
+        document_archived = Application.objects.create(workspace=document_workspace, section='applications', company='Archived documents')
+        Override.objects.create(application=document_archived, archived=True)
+        document_trashed = Application.objects.create(workspace=document_workspace, section='applications',
+            company='Trashed parent', trashed_at=timezone.now())
+        document_other_app = Application.objects.create(workspace=document_second, section='applications', company='SECOND DOCUMENT COMPANY')
+
+        def metadata_document(app, filename, kind='resume', **fields):
+            return Document.objects.create(workspace=app.workspace, application=app,
+                file='DO-NOT-RESOLVE-private-storage/internal-secret', filename=filename,
+                doc_type=kind, ext='.pdf', size=2048, content_hash='e'*64, **fields)
+
+        main_document = metadata_document(document_app, 'Résumé & references <img src=x onerror=window.documentInjected=true>.pdf',
+            evidence_event_date=today)
+        DocumentOverride.objects.create(document=main_document, doc_type_override='cover_letter')
+        credential_document = metadata_document(document_credential, 'Certificate.pdf', 'certificate')
+        personal_document = metadata_document(document_personal, 'PERSONAL LIBRARY ONLY.pdf')
+        archived_document = metadata_document(document_archived, 'ARCHIVED LIBRARY ONLY.pdf')
+        trashed_document = metadata_document(document_app, 'DIRECT TRASH LIBRARY ONLY.pdf', trashed_at=timezone.now())
+        parent_trashed_document = metadata_document(document_trashed, 'PARENT TRASH LIBRARY ONLY.pdf')
+        foreign_document = metadata_document(private_application, 'FOREIGN LIBRARY ONLY.pdf')
+        inconsistent_document = Document.objects.create(workspace=document_workspace, application=private_application,
+            file='DO-NOT-RESOLVE', filename='INCONSISTENT LIBRARY ONLY.pdf', doc_type='other', size=1)
+        metadata_document(document_app, '/private/DO NOT DISCLOSE/Shown-name.pdf', 'other')
+        metadata_document(document_other_app, 'SECOND LIBRARY ONLY.pdf')
+        storage_attempts = []
         mfa_info = {}
         if args.mfa_required:
             from accounts import mfa, totp
@@ -184,9 +217,11 @@ def main():
             enrolled_workspace = Workspace.objects.create(owner=enrolled, name="Verified detail workspace")
             enrolled_app = Application.objects.create(workspace=enrolled_workspace, section="applications",
                                                        company="VERIFIED DETAIL ONLY", role_label="Verified analyst")
+            enrolled_document = metadata_document(enrolled_app, 'VERIFIED DOCUMENT ONLY.pdf')
             # Synthetic credentials only, consumed by the isolated browser runner.
             mfa_info = {"mfa_user": enrolled.username, "recovery_code": codes[0],
-                        "mfa_detail_path": f"/app/w/{enrolled_workspace.pk}/applications/{enrolled_app.pk}/"}
+                        "mfa_detail_path": f"/app/w/{enrolled_workspace.pk}/applications/{enrolled_app.pk}/",
+                        "mfa_document_path": f"/app/w/{enrolled_workspace.pk}/documents/{enrolled_document.pk}/"}
 
         @login_required
         def state(request):
@@ -198,9 +233,10 @@ def main():
                              "next_action": override.next_action if override else None,
                              "activity_override": str(override.activity_override) if override else None})
             domain = {model._meta.label: list(model.objects.order_by("pk").values())
-                      for model in [Application, Override, StatusHistory, Workspace, Category, CategoryMembership, Document]}
+                      for model in [Application, Override, StatusHistory, Workspace, Category, CategoryMembership, Document, DocumentOverride]}
             fingerprint = hashlib.sha256(json.dumps(domain, sort_keys=True, default=str).encode()).hexdigest()
-            return JsonResponse({"applications": rows, "domain_fingerprint": fingerprint})
+            return JsonResponse({"applications": rows, "domain_fingerprint": fingerprint,
+                                 "document_storage_attempts": storage_attempts})
 
         @login_required
         def feedback(request):
@@ -219,6 +255,12 @@ def main():
                                  "creation_workspace": creation_workspace.pk, "creation_category": creation_category.pk,
                                  "edit_workspace": edit_workspace.pk, "edit_app": edit_app.pk,
                                  "browse_workspace": browse_workspace.pk,
+                                 "document_workspace": document_workspace.pk, "document_second": document_second.pk,
+                                 "document_app": document_app.pk, "document": main_document.pk,
+                                 "credential_document": credential_document.pk, "personal_document": personal_document.pk,
+                                 "archived_document": archived_document.pk, "trashed_document": trashed_document.pk,
+                                 "parent_trashed_document": parent_trashed_document.pk,
+                                 "foreign_document": foreign_document.pk, "inconsistent_document": inconsistent_document.pk,
                                  "browse_apps": {key: app.pk for key, app in browse_apps.items()},
                                  "attention_workspace": attention_workspace.pk, "attention_due": attention_due.pk,
                                  "attention_quiet": attention_quiet.pk, "attention_both": attention_both.pk,
@@ -244,7 +286,15 @@ def main():
                 pass
 
         application = get_wsgi_application()
-        with make_server("127.0.0.1", args.port, application, server_class=Server, handler_class=Quiet) as server:
+        with ExitStack() as storage_guards, make_server("127.0.0.1", args.port, application, server_class=Server, handler_class=Quiet) as server:
+            # Installed only after disposable fixture creation. No document storage
+            # operation is allowed during these metadata/template browser checks.
+            storage = Document._meta.get_field('file').storage
+            for operation in ('url', 'open', 'exists', 'path', 'save'):
+                def forbidden_storage(*args, operation=operation, **kwargs):
+                    storage_attempts.append(operation)
+                    raise AssertionError('Document storage access is forbidden in metadata fixtures')
+                storage_guards.enter_context(patch.object(storage, operation, side_effect=forbidden_storage))
             print("READY " + json.dumps({"origin": f"http://127.0.0.1:{server.server_port}"}), flush=True)
             server.serve_forever()
 

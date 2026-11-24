@@ -1,0 +1,28 @@
+{% extends 'web/base.html' %}
+{% block title %}{% if document %}{{ document.filename }}{% else %}Document unavailable{% endif %} · JobTracker Hub{% endblock %}
+{% block content %}
+<div class="document-page document-detail">
+  <a class="detail-back document-back" href="{{ library_href }}">← Back to Document Library</a>
+  {% if document %}
+    <header><p class="eyebrow">Document metadata · {{ workspace.name }}</p><h1>{{ document.filename }}</h1><p class="sub">{{ document.type_label }} · {{ document.classification_origin }}</p></header>
+    <section class="card" aria-labelledby="document-information-title">
+      <h2 id="document-information-title">Document information</h2>
+      <dl class="document-facts">
+        <div><dt>Filename</dt><dd>{{ document.filename }}</dd></div>
+        <div><dt>Document type</dt><dd>{{ document.type_label }}</dd></div>
+        <div><dt>Automatic classification</dt><dd>{{ document.detected_type_label }}</dd></div>
+        <div><dt>Size</dt><dd>{{ document.size|filesizeformat }} ({{ document.size }} bytes)</dd></div>
+        <div><dt>Uploaded</dt><dd><time datetime="{{ document.uploaded_at|date:'c' }}">{{ document.uploaded_at|date:'M j, Y, H:i T' }}</time></dd></div>
+        {% if document.original_upload_at %}<div><dt>Original upload recorded</dt><dd>{{ document.original_upload_at|date:'M j, Y, H:i T' }}</dd></div>{% endif %}
+        {% if document.evidence_event_at or document.evidence_event_date %}<div><dt>Evidence event recorded</dt><dd>{% if document.evidence_event_at %}{{ document.evidence_event_at|date:'M j, Y, H:i T' }}{% else %}{{ document.evidence_event_date|date:'M j, Y' }}{% endif %}</dd></div>{% endif %}
+      </dl>
+      <p class="sub">Upload time records when this document was stored. It does not establish application activity.</p>
+    </section>
+    <section class="card" aria-labelledby="document-association-title">
+      <h2 id="document-association-title">Associated record</h2>
+      <p>{{ document.application_label }}</p><p class="sub">{{ document.section_label }}{% if document.archived %} · Archived application{% endif %}</p>
+      {% if document.application_href %}<a class="btn document-application" href="{{ document.application_href }}">View application</a>{% else %}<p class="sub">Record detail unavailable for this section.</p>{% endif %}
+    </section>
+  {% else %}<section class="card document-empty" aria-labelledby="document-unavailable-title"><h1 id="document-unavailable-title">Document unavailable</h1><p>This document could not be found in this workspace. It may no longer be available.</p></section>{% endif %}
+</div>
+{% endblock %}
