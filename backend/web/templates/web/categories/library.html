@@ -1,0 +1,15 @@
+{% extends 'web/base.html' %}
+{% block title %}Categories · JobTracker Hub{% endblock %}
+{% block content %}<div class="category-page category-library">
+  <header><p class="eyebrow">{{ workspace.name }}</p><h1>Categories</h1><p class="sub">Named organizational groups, separate from the eight Browse sections. Categories do not own records or documents.</p></header>
+  <nav class="category-actions" aria-label="Organization navigation"><a class="btn pri category-new" href="{% url 'web:category-create' workspace.pk %}{{ category_state.url }}">New category</a><a class="btn category-browse" href="{{ browse_href }}">Browse sections</a></nav>
+  <form class="card category-filters" method="get" aria-label="Category filters">
+    <div><label for="category-section">Organization section</label><select id="category-section" name="section"><option value="">All included sections</option>{% for key,label in category_sections %}<option value="{{ key }}"{% if category_state.section == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <label><input type="checkbox" name="archived" value="1"{% if category_state.archived %} checked{% endif %}> Include archived categories and records</label>
+    <label><input type="checkbox" name="personal" value="1"{% if category_state.personal %} checked{% endif %}> Include Personal content</label>
+    <button class="btn pri" type="submit">Apply filters</button>
+  </form>
+  {% if unavailable %}<section class="card category-empty" role="alert"><h2>Categories unavailable</h2><p>The category list could not be loaded. Reload this page to try again.</p></section>
+  {% elif categories %}<ul class="category-records" aria-label="Included categories">{% for category in categories %}<li class="card category-record" data-category-id="{{ category.id }}"><h2><a class="category-open" href="{{ category.href }}">{{ category.name }}</a></h2><p>{{ category.section_label }}{% if category.archived %} · Archived{% endif %}</p></li>{% endfor %}</ul>
+  {% else %}<section class="card category-empty"><h2>No categories in this view</h2><p>Create a named category or change the section and inclusion filters. Personal content remains separate until explicitly included.</p></section>{% endif %}
+</div>{% endblock %}

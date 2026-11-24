@@ -65,6 +65,7 @@ def main():
         from django.utils import timezone
         from accounts.models import User, Workspace
         from applications.models import Application, Override, StatusHistory
+        from core.models import ApplicationRequestIntent
         from documents.models import Category, CategoryMembership, Document, DocumentOverride, DocumentExtraction
 
         call_command("migrate", verbosity=0)  # only the new temporary fixture DB
@@ -219,6 +220,20 @@ def main():
         derivation_calls = []
         derivation_storage = []
         storage_attempts = []
+        category_workspace = Workspace.objects.create(owner=owner, name='Native category organization')
+        category_main = Category.objects.create(workspace=category_workspace, name='Research & records', section='network')
+        category_other = Category.objects.create(workspace=category_workspace, name='Other category', section='misc')
+        Category.objects.create(workspace=category_workspace, name='ARCHIVED ORGANIZATION', section='misc', archived=True)
+        Category.objects.create(workspace=category_workspace, name='PERSONAL ORGANIZATION', section='personal')
+        Category.objects.create(workspace=category_workspace, name='TRASH ORGANIZATION', section='misc', trashed_at=timezone.now())
+        category_app = Application.objects.create(workspace=category_workspace, section='applications', company='Fictional organization company', role_label='Analyst')
+        category_credential = Application.objects.create(workspace=category_workspace, section='credentials', company='Fictional credential record')
+        category_personal = Application.objects.create(workspace=category_workspace, section='personal', company='PERSONAL ORGANIZATION RECORD')
+        category_archived = Application.objects.create(workspace=category_workspace, section='applications', company='ARCHIVED ORGANIZATION RECORD')
+        Override.objects.create(application=category_archived, archived=True)
+        category_trash = Application.objects.create(workspace=category_workspace, section='applications', company='TRASH ORGANIZATION RECORD', trashed_at=timezone.now())
+        for app in (category_app, category_credential, category_personal, category_archived, category_trash):
+            CategoryMembership.objects.create(application=app, category=category_main)
         mfa_info = {}
         if args.mfa_required:
             from accounts import mfa, totp
@@ -246,7 +261,7 @@ def main():
                              "next_action": override.next_action if override else None,
                              "activity_override": str(override.activity_override) if override else None})
             domain = {model._meta.label: list(model.objects.order_by("pk").values())
-                      for model in [Application, Override, StatusHistory, Workspace, Category, CategoryMembership, Document, DocumentOverride, DocumentExtraction]}
+                      for model in [Application, Override, StatusHistory, Workspace, Category, CategoryMembership, Document, DocumentOverride, DocumentExtraction, ApplicationRequestIntent]}
             fingerprint = hashlib.sha256(json.dumps(domain, sort_keys=True, default=str).encode()).hexdigest()
             return JsonResponse({"applications": rows, "domain_fingerprint": fingerprint,
                                  "document_derivations": len(derivation_calls), "derivation_storage": derivation_storage,
@@ -275,6 +290,9 @@ def main():
                                  "document_workspace": document_workspace.pk, "document_second": document_second.pk,
                                  "document_app": document_app.pk, "document": main_document.pk,
                                  "mutation_workspace": mutation_workspace.pk, "mutation_document": mutation_document.pk,
+                                 "category_workspace": category_workspace.pk, "category_main": category_main.pk,
+                                 "category_other": category_other.pk, "category_app": category_app.pk,
+                                 "category_credential": category_credential.pk,
                                  "credential_document": credential_document.pk, "personal_document": personal_document.pk,
                                  "archived_document": archived_document.pk, "trashed_document": trashed_document.pk,
                                  "parent_trashed_document": parent_trashed_document.pk,

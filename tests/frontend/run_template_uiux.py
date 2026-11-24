@@ -887,7 +887,7 @@ def main():
             check('UI06B metadata contains no document names paths counts or unsupported actions',
                   "!['PRIVATE BROWSE FILENAME','never-open/','UNKNOWN BROWSE EXCLUDED','TRASHED BROWSE EXCLUDED','HIDDEN CATEGORY NAME'].some(s=>document.body.innerText.includes(s)) && !document.querySelector('.browse-page [href*=preview],.browse-page [href*=download],.browse-page input[type=search]') && document.querySelectorAll('.browse-page form[method=post]').length===0",first)
             check('UI06C Applications link only to the existing owned detail route with allowlisted Browse context',
-                  "[...document.querySelectorAll('.browse-record a')].every(a=>new URL(a.href).pathname==="+json.dumps(f"/app/w/{info['browse_workspace']}/applications/{info['browse_apps']['applications']}/")+" && new URL(a.href).search==='?origin=browse&section=applications')",first)
+                  "[...document.querySelectorAll('.browse-record a:not(.category-organize)')].every(a=>new URL(a.href).pathname==="+json.dumps(f"/app/w/{info['browse_workspace']}/applications/{info['browse_apps']['applications']}/")+" && new URL(a.href).search==='?origin=browse&section=applications') && document.querySelector('.category-organize').pathname==="+json.dumps(f"/app/w/{info['browse_workspace']}/records/{info['browse_apps']['applications']}/category/")+" && document.querySelector('.category-organize').search==='?origin=browse&section=applications'",first)
             first.click('.browse-record .btn');first.wait("!!document.querySelector('.application-detail')")
             check('UI06C owned detail returns to its Browse origin without granting new record access',
                   "new URL(document.querySelector('.detail-back').href).pathname==="+json.dumps(browse_path)+" && new URLSearchParams(location.search).get('origin')==='browse' && document.querySelector('.detail-back').textContent.includes('Back to Browse')",first)
@@ -910,7 +910,7 @@ def main():
             check('UI06B category archive trash and section mismatch do not hide the live record',
                   "document.querySelectorAll('.browse-record').length===1 && document.body.innerText.includes('Credentials overview fixture')",first)
             check('UI06B other sections provide no unsupported detail or edit links',
-                  "!document.querySelector('.browse-record a') && document.body.innerText.includes('Record detail unavailable')",first)
+                  "!document.querySelector('.browse-record a:not(.category-organize)') && document.body.innerText.includes('Record detail unavailable') && [...document.querySelectorAll('.browse-record .category-organize')].every(a=>a.pathname==="+json.dumps(f"/app/w/{info['browse_workspace']}/records/{info['browse_apps']['credentials']}/category/")+" && a.search==='?origin=browse&section=credentials')",first)
             first.click('[name=archived]');first.click('.browse-filters button')
             first.wait("new URLSearchParams(location.search).get('archived')==='1'")
             check('UI06B archive opt in changes rows and matching section count',
@@ -932,7 +932,7 @@ def main():
             for key in ['network','resume_library','leads','compliance','misc']:
                 first.navigate(browse_url+'?section='+key)
                 check('UI06B '+key+' count matches visible metadata with no detail links',
-                      "document.querySelectorAll('.browse-record').length===1 && document.querySelector('.browse-section[aria-current=page] .sub').textContent==='1 record' && !document.querySelector('.browse-record a')",first)
+                      "document.querySelectorAll('.browse-record').length===1 && document.querySelector('.browse-section[aria-current=page] .sub').textContent==='1 record' && !document.querySelector('.browse-record a:not(.category-organize)') && [...document.querySelectorAll('.browse-record .category-organize')].every(a=>a.pathname==="+json.dumps(f"/app/w/{info['browse_workspace']}/records/")+"+a.closest('[data-record-id]').dataset.recordId+'/category/' && new URLSearchParams(a.search).get('section')==="+json.dumps(key)+")",first)
             first.navigate(origin+f"/app/w/{info['empty_workspace']}/browse/")
             check('UI06B empty workspace has an explicit safe state',
                   "document.querySelector('.browse-empty h3').textContent==='No supported records available'",first)
@@ -1192,6 +1192,90 @@ def main():
                         first.evaluate('window.scrollTo(0,0)')
                         shot(first,'ui07b2-'+kind+'-'+theme+'-'+str(width),full_page=True)
             viewport(first,1440)
+            # UI-08A: native organization, preserving canonical sections and the
+            # existing category review/revision services. All data is disposable.
+            categories_path = f"/app/w/{info['category_workspace']}/categories/"
+            categories_url = origin + categories_path
+            category_detail_url = categories_url + str(info['category_main']) + '/'
+            category_member_url = category_detail_url + f"records/{info['category_app']}/organize/"
+            category_edit_url = category_detail_url + 'edit/'
+            category_before = first.evaluate("fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint)")
+            first.navigate(origin + f"/app/w/{info['category_workspace']}/browse/")
+            first.click('.browse-categories');first.wait("!!document.querySelector('.category-library')")
+            check('UI08A Browse reaches workspace Categories without changing eight canonical sections',
+                  "document.querySelector('h1').textContent==='Categories' && document.querySelector('.ni[aria-current=page]').getAttribute('aria-label')==='Categories' && document.querySelectorAll('.category-record').length===2 && !['PERSONAL ORGANIZATION','ARCHIVED ORGANIZATION','TRASH ORGANIZATION'].some(x=>document.querySelector('.category-records').textContent.includes(x))",first)
+            first.evaluate("document.querySelector('[data-category-id=\""+str(info['category_main'])+"\"] .category-open').focus()")
+            first.key('Enter');first.wait("!!document.querySelector('.category-detail')")
+            check('UI08A category detail separates organizational section from visible member sections',
+                  "document.querySelectorAll('.category-record').length===2 && document.body.innerText.includes('Organization section: Network') && document.body.innerText.includes('Record section: Credentials') && !['PERSONAL ORGANIZATION RECORD','ARCHIVED ORGANIZATION RECORD','TRASH ORGANIZATION RECORD'].some(x=>document.body.innerText.includes(x))",first)
+            first.click('.category-application');first.wait("!!document.querySelector('.application-detail')")
+            first.click('.application-category-link');first.wait("!!document.querySelector('.category-membership')")
+            check('UI08A Application Detail opens revision-required membership with normalized Browse context',
+                  "document.querySelector('[name=expected_revision]').value==='0' && document.querySelector('.membership-current').textContent.includes('Research & records') && document.querySelector('.membership-back').search==='?origin=browse&section=applications' && !document.querySelector('#id_confirmed').checked",first)
+            first.navigate(categories_url+'?archived=1&personal=1')
+            check('UI08A explicit archive and Personal inclusion reveals only live category metadata',
+                  "document.querySelectorAll('.category-record').length===4 && document.querySelector('.category-records').textContent.includes('PERSONAL ORGANIZATION') && document.querySelector('.category-records').textContent.includes('ARCHIVED ORGANIZATION') && !document.querySelector('.category-records').textContent.includes('TRASH ORGANIZATION')",first)
+            first.navigate(category_detail_url+'?archived=1&personal=1')
+            check('UI08A explicit inclusion reveals archived and Personal members while retaining Trash exclusion',
+                  "document.querySelectorAll('.category-record').length===4 && document.body.innerText.includes('PERSONAL ORGANIZATION RECORD') && !document.body.innerText.includes('TRASH ORGANIZATION RECORD')",first)
+            first.navigate(category_edit_url)
+            first.navigate(categories_url+'new/')
+            check('UI08A organization GET navigation and forms preserve all domain rows including request intents',
+                  "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint==="+json.dumps(category_before)+" && x.document_storage_attempts.length===0)",first)
+            first.click('.category-form button[type=submit]');first.wait("!!document.querySelector('#category-errors')")
+            check('UI08A required name feedback is accessible and focused',
+                  "document.activeElement.id==='category-errors' && document.querySelector('#id_name').getAttribute('aria-invalid')==='true' && document.querySelector('#id_name').getAttribute('aria-describedby').split(' ').every(id=>document.getElementById(id))",first)
+            first.evaluate("document.querySelector('#id_name').value='Browser category <b>';document.querySelector('#id_section').value='credentials';true")
+            first.click('.category-form button[type=submit]');first.wait("!!document.querySelector('.category-detail')")
+            created_category_url = first.evaluate('location.href')
+            check('UI08A native create renders escaped name and honest empty member state',
+                  "document.querySelector('h1').textContent==='Browser category <b>' && !document.querySelector('.category-detail h1 b') && document.body.innerText.includes('No associated records') && document.body.innerText.includes('Category saved.')",first)
+            first.navigate(categories_url+'new/')
+            first.evaluate("document.querySelector('#id_name').value='Research & records';true")
+            first.click('.category-form button[type=submit]');first.wait("!!document.querySelector('.category-duplicates')")
+            check('UI08A duplicate creation pauses for explicit same-key challenge confirmation',
+                  "!!document.querySelector('[name=challenge]') && document.querySelector('.category-form button[type=submit]').value==='confirm' && document.body.innerText.includes('categories will stay separate') && !document.querySelector('#id_name')",first)
+            first.click('.category-form button[type=submit]');first.wait("!!document.querySelector('.category-detail')")
+            check('UI08A explicit duplicate continuation creates a separate category',
+                  "location.href!=="+json.dumps(category_detail_url)+" && document.querySelector('h1').textContent==='Research & records' && document.body.innerText.includes('No associated records')",first)
+            first.navigate(category_edit_url)
+            first.evaluate("document.querySelector('#id_name').value='Renamed research';document.querySelector('#id_section').value='credentials';true")
+            first.click('.category-form button[type=submit]');first.wait("!!document.querySelector('.category-detail')")
+            check('UI08A category rename and section editing keep identity and member record sections',
+                  "location.href==="+json.dumps(category_detail_url)+" && document.querySelector('h1').textContent==='Renamed research' && document.body.innerText.includes('Record section: Applications') && document.querySelectorAll('.category-record').length===2",first)
+            first.navigate(category_member_url)
+            first.evaluate("document.querySelector('#id_category_id').value="+json.dumps(str(info['category_other']))+";true")
+            first.click('.category-form button[type=submit]');first.wait("!!document.querySelector('#category-errors')")
+            check('UI08A membership requires deliberate review and retains the selected destination',
+                  "document.querySelector('#id_confirmed').getAttribute('aria-invalid')==='true' && document.querySelector('#id_category_id').value==="+json.dumps(str(info['category_other'])),first)
+            first.click('#id_confirmed');first.click('.category-form button[type=submit]');first.wait("!!document.querySelector('.category-detail')")
+            check('UI08A membership move returns to category context and removes only the relationship',
+                  "location.href==="+json.dumps(category_detail_url)+" && !document.querySelector('[data-record-id=\""+str(info['category_app'])+"\"]') && document.querySelectorAll('.category-record').length===1",first)
+            first.navigate(categories_url+str(info['category_other'])+'/')
+            first.click('.category-organize');first.wait("!!document.querySelector('.category-membership')")
+            first.evaluate("document.querySelector('#id_category_id').value='clear';true")
+            first.click('#id_confirmed');first.click('.category-form button[type=submit]');first.wait("!!document.querySelector('.category-detail')")
+            check('UI08A explicit clear preserves record discoverability through canonical Browse',
+                  "document.body.innerText.includes('No associated records') && fetch("+json.dumps(origin+f"/app/w/{info['category_workspace']}/browse/")+").then(r=>r.text()).then(t=>t.includes('Fictional organization company'))",first)
+            for theme in ['light','dark']:
+                first.click('#account-trigger');first.click('[data-theme-set='+theme+']');first.key('Escape')
+                for width in [1440,390,320]:
+                    viewport(first,width,900)
+                    for kind,target in [('library',categories_url),('detail',category_detail_url),('edit',category_edit_url),('membership',category_member_url)]:
+                        first.navigate(target)
+                        check('UI08A '+kind+' fits '+theme+' '+str(width),
+                              "document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll('.category-page input:not([type=hidden]),.category-page select,.category-page .btn')].every(e=>e.getBoundingClientRect().right<=innerWidth)",first)
+                        if kind in ('edit','membership'):
+                            selector='#id_name' if kind=='edit' else '#id_category_id'
+                            first.evaluate("document.querySelector("+json.dumps(selector)+").focus()")
+                            first.key('Tab')
+                            check('UI08A '+kind+' keeps visible keyboard field order '+theme+' '+str(width),
+                                  "document.activeElement.id==="+json.dumps('id_section' if kind=='edit' else 'id_confirmed')+" && getComputedStyle(document.activeElement).outlineStyle!=='none'",first)
+                        first.evaluate('window.scrollTo(0,0)')
+                        shot(first,'ui08a-'+kind+'-'+theme+'-'+str(width),full_page=True)
+            viewport(first,1440)
+            check('UI08A category writes never use document storage',
+                  "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.document_storage_attempts.length===0 && x.document_bytes_unchanged && x.document_key_unchanged)",first)
             first.navigate(url)  # Restore the original workspace for the account-menu regression below.
 
             profile_url = origin + f"/app/account/profile/?workspace={info['workspace']}"
@@ -1456,6 +1540,17 @@ def main():
                           "document.activeElement.matches('.document-form button[type=submit]') && getComputedStyle(document.activeElement).outlineStyle!=='none'",zoomed)
                     zoomed.evaluate('window.scrollTo(0,0)')
                     shot(zoomed,'ui07b2-'+kind+'-zoom200-'+str(width),full_page=True)
+                for kind,target in [('library',categories_url),('edit',category_edit_url),('membership',category_member_url)]:
+                    zoomed.navigate(target)
+                    check('UI08A '+kind+' fits measured actual 200% zoom at width '+str(width),
+                          "devicePixelRatio===2 && document.documentElement.scrollWidth<=innerWidth && !!document.querySelector('.category-page')",zoomed)
+                    if kind!='library':
+                        zoomed.evaluate("document.querySelector("+json.dumps('#id_name' if kind=='edit' else '#id_category_id')+").focus()")
+                        zoomed.key('Tab')
+                        check('UI08A '+kind+' zoom retains keyboard access at width '+str(width),
+                              "document.activeElement.id==="+json.dumps('id_section' if kind=='edit' else 'id_confirmed'),zoomed)
+                    zoomed.evaluate('window.scrollTo(0,0)')
+                    shot(zoomed,'ui08a-'+kind+'-zoom200-'+str(width),full_page=True)
                 zoomed.navigate(detail_url)
             (artifacts / 'ui04a-zoom-measurements.json').write_text(json.dumps(zoom_measurements, indent=2))
 

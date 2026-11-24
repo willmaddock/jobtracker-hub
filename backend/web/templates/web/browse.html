@@ -2,7 +2,8 @@
 {% block title %}Browse by Section · JobTracker Hub{% endblock %}
 {% block content %}
 <div class="browse-page">
-  <header><p class="eyebrow">{{ workspace.name }}</p><h1>Browse by Section</h1><p class="sub" id="browse-scope">Record summaries in this workspace. Trashed records are excluded. Documents and category management are unavailable here.</p></header>
+  <header><p class="eyebrow">{{ workspace.name }}</p><h1>Browse by Section</h1><p class="sub" id="browse-scope">Record summaries in this workspace. Trashed records are excluded. Document delivery is unavailable here. Named categories organize records separately from these sections.</p></header>
+  <a class="btn browse-categories" href="{% url 'web:categories' workspace.pk %}{{ query_state.url }}">Manage categories</a>
   <nav class="browse-sections" aria-label="Record sections">
     {% for section in sections %}<a class="card browse-section{% if section.active %} active{% endif %}" href="{{ section.href }}"{% if section.active %} aria-current="page"{% endif %}><span>{{ section.label }}</span><span class="sub">{% if section.withheld %}Not included{% else %}{{ section.count }} record{{ section.count|pluralize }}{% endif %}</span></a>{% endfor %}
   </nav>
@@ -15,7 +16,7 @@
   <section aria-labelledby="browse-results-title">
     <h2 id="browse-results-title">{{ section_label }}</h2>
     {% if shown_count != None %}<p class="sub">{{ shown_count }} record{{ shown_count|pluralize }} shown · Company, then role order.</p>{% endif %}
-    {% if rows %}<ul class="browse-records" aria-label="{{ section_label }} records">{% for row in rows %}<li class="card browse-record" data-record-id="{{ row.id }}"><div><h3>{% if row.detail_href %}<a href="{{ row.detail_href }}">{{ row.company }}</a>{% else %}{{ row.company }}{% endif %}</h3><p>{{ row.role_label|default:'No role or label provided' }}</p></div><div class="browse-record-state">{% if row.archived %}<span class="sub">Archived</span>{% endif %}{% if row.detail_href %}<a class="btn" href="{{ row.detail_href }}">View application</a>{% else %}<span class="sub">Record detail unavailable</span>{% endif %}</div></li>{% endfor %}</ul>
+    {% if rows %}<ul class="browse-records" aria-label="{{ section_label }} records">{% for row in rows %}<li class="card browse-record" data-record-id="{{ row.id }}"><div><h3>{% if row.detail_href %}<a href="{{ row.detail_href }}">{{ row.company }}</a>{% else %}{{ row.company }}{% endif %}</h3><p>{{ row.role_label|default:'No role or label provided' }}</p></div><div class="browse-record-state">{% if row.archived %}<span class="sub">Archived</span>{% endif %}{% if row.detail_href %}<a class="btn" href="{{ row.detail_href }}">View application</a>{% else %}<span class="sub">Record detail unavailable</span>{% endif %}<a class="btn category-organize" href="{% url 'web:record-category' workspace.pk row.id %}?origin=browse&amp;{{ query_state.url|slice:'1:' }}">Organize category</a></div></li>{% endfor %}</ul>
     {% else %}<div class="card browse-empty">
       {% if empty_state == 'personal' %}<h3>Personal content is not included</h3><p class="sub">Select Include Personal content and counts, then apply filters to view this section. Its count is withheld until you opt in.</p>
       {% elif empty_state == 'workspace' %}<h3>No supported records available</h3><p class="sub">There are no records in the included sections. Personal content remains separate unless included.</p>

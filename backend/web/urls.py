@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import account_views, application_create_views, application_edit_views, application_views, attention_views, browse_views, document_mutation_views, document_views, views
+from . import account_views, application_create_views, application_edit_views, application_views, attention_views, browse_views, category_views, document_mutation_views, document_views, views
 
 app_name = "web"
 
@@ -12,6 +12,13 @@ urlpatterns = [
     path("w/<int:workspace_id>/pipeline/", views.pipeline, name="pipeline"),
     path("w/<int:workspace_id>/attention/", attention_views.attention, name="attention"),
     path("w/<int:workspace_id>/browse/", browse_views.browse, name="browse"),
+    path("w/<int:workspace_id>/categories/", category_views.library, name="categories"),
+    path("w/<int:workspace_id>/categories/new/", category_views.manage, name="category-create"),
+    path("w/<int:workspace_id>/categories/<int:category_id>/", category_views.detail, name="category-detail"),
+    path("w/<int:workspace_id>/categories/<int:category_id>/edit/", category_views.manage, name="category-edit"),
+    path("w/<int:workspace_id>/categories/<int:category_id>/records/<int:application_id>/organize/", category_views.membership, name="category-member"),
+    path("w/<int:workspace_id>/applications/<int:application_id>/category/", category_views.membership, name="application-category"),
+    path("w/<int:workspace_id>/records/<int:application_id>/category/", category_views.membership, name="record-category"),
     path("w/<int:workspace_id>/documents/", document_views.library, name="documents"),
     path("w/<int:workspace_id>/documents/<int:document_id>/", document_views.detail, name="document-detail"),
     path("w/<int:workspace_id>/documents/<int:document_id>/rename/", document_mutation_views.rename, name="document-rename"),

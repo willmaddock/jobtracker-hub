@@ -1,0 +1,12 @@
+{% extends 'web/base.html' %}
+{% block title %}{{ category.name }} · Categories · JobTracker Hub{% endblock %}
+{% block content %}<div class="category-page category-detail">
+  <a class="detail-back category-back" href="{{ categories_href }}">← Back to Categories</a>
+  <header><p class="eyebrow">Category · {{ workspace.name }}</p><h1>{{ category.name }}</h1><p class="sub">Organization section: {{ category.section_label }}{% if category.archived %} · Archived category{% endif %}</p></header>
+  <nav class="category-actions" aria-label="Category actions"><a class="btn category-edit" href="{% url 'web:category-edit' workspace.pk category.id %}{{ category_state.url }}">Edit category</a><a class="btn" href="{{ browse_href }}">Browse sections</a></nav>
+  <p class="sub">Category membership is organization only. Moving a category does not change a record's section, company, status or documents. Companies are record labels, not category identities.</p>
+  <section aria-labelledby="category-members-title"><h2 id="category-members-title">Associated records</h2><p class="sub">Current included records; this read is not a locked snapshot. Trash is excluded.</p>
+  {% if category.archived and not category_state.archived %}<div class="card category-empty"><p>This category is archived. Include archived categories and records to inspect its members.</p><a class="btn" href="{{ category_state.url }}{% if category_state.url %}&amp;{% else %}?{% endif %}archived=1">Include archived content</a></div>
+  {% elif members %}<ul class="category-records">{% for row in members %}<li class="card category-record" data-record-id="{{ row.id }}"><h3>{{ row.company|default:'Company not provided' }}</h3><p>{{ row.role_label|default:'No role or label provided' }}</p><p class="sub">Record section: {{ row.section_label }}{% if row.archived %} · Archived record{% endif %}</p><div class="category-actions">{% if row.detail_href %}<a class="btn category-application" href="{{ row.detail_href }}">View application</a>{% endif %}<a class="btn category-organize" href="{{ row.organize_href }}">Organize category</a><a href="{{ row.browse_href }}">View record section</a></div></li>{% endfor %}</ul>
+  {% else %}<div class="card category-empty"><h3>No associated records in this view</h3><p>Empty categories are supported. Hidden, archived or trashed records are not counted here.</p></div>{% endif %}</section>
+</div>{% endblock %}

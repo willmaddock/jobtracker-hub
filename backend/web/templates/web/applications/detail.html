@@ -14,6 +14,7 @@
       <a href="{{ list_href }}">List results</a><a href="{{ kanban_href }}">Kanban results</a>
     </nav>
     <a class="btn application-edit-link" href="{% url 'web:application-edit' workspace.pk application.id %}{% pipeline_query selected=application.id %}">Edit application</a>
+    <a class="btn application-category-link" href="{% url 'web:application-category' workspace.pk application.id %}{% pipeline_query selected=application.id %}">Organize category</a>
     {% include 'web/includes/application_summary.html' %}
   {% else %}
     <section class="card stack" aria-labelledby="unavailable-title">

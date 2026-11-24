@@ -9,7 +9,9 @@
     <div class="panel-heading" id="workspace-panel-title">Your workspaces</div>
     <p class="panel-note">Switch to another workspace.</p>
     <nav aria-label="Workspaces">
-      {% if document_page %}{% for w in document_workspaces %}
+      {% if category_page %}{% for w in category_workspaces %}
+        <a class="panel-link{% if w.pk == workspace.pk %} current{% endif %}" href="{{ w.href }}"{% if w.pk == workspace.pk %} aria-current="page"{% endif %}><span class="workspace-check" aria-hidden="true">{% if w.pk == workspace.pk %}✓{% else %}◻{% endif %}</span><span>{{ w.name }}</span>{% if w.pk == workspace.pk %}<span class="sr-only"> (current workspace)</span>{% endif %}</a>
+      {% endfor %}{% elif document_page %}{% for w in document_workspaces %}
         <a class="panel-link{% if w.pk == workspace.pk %} current{% endif %}" href="{{ w.href }}"{% if w.pk == workspace.pk %} aria-current="page"{% endif %}><span class="workspace-check" aria-hidden="true">{% if w.pk == workspace.pk %}✓{% else %}◻{% endif %}</span><span>{{ w.name }}</span>{% if w.pk == workspace.pk %}<span class="sr-only"> (current workspace)</span>{% endif %}</a>
       {% endfor %}{% elif browse_page %}{% for w in browse_workspaces %}
         <a class="panel-link{% if w.pk == workspace.pk %} current{% endif %}" href="{{ w.href }}"{% if w.pk == workspace.pk %} aria-current="page"{% endif %}><span class="workspace-check" aria-hidden="true">{% if w.pk == workspace.pk %}✓{% else %}◻{% endif %}</span><span>{{ w.name }}</span>{% if w.pk == workspace.pk %}<span class="sr-only"> (current workspace)</span>{% endif %}</a>
