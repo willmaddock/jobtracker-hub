@@ -17,11 +17,13 @@ class BrowseQuery:
         return cls(section=section if section in dict(Application.SECTION_CHOICES) else 'applications',
                    archived=query.get('archived') == '1', personal=query.get('personal') == '1')
 
-    def url(self, **changes):
-        state = replace(self, **changes)
-        values = [('section', state.section)]
-        if state.archived:
+    def items(self):
+        values = [('section', self.section)]
+        if self.archived:
             values.append(('archived', '1'))
-        if state.personal:
+        if self.personal:
             values.append(('personal', '1'))
-        return '?' + urlencode(values)
+        return values
+
+    def url(self, **changes):
+        return '?' + urlencode(replace(self, **changes).items())

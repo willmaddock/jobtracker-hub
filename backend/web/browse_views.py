@@ -9,6 +9,7 @@ from applications.models import Application
 from core.services import load_applications
 
 from .browse_query import BrowseQuery
+from .query_state import PipelineQuery
 from .views import _owned_workspace, _shell
 
 
@@ -18,6 +19,7 @@ from .views import _owned_workspace, _shell
 def browse(request, workspace_id):
     workspace = _owned_workspace(request, workspace_id)
     state = BrowseQuery.parse(request.GET)
+    detail_query = PipelineQuery.parse(request.GET, origin='browse', allow_browse=True).url()
     queryset = Application.objects.live().filter(
         workspace=workspace, section__in=dict(Application.SECTION_CHOICES)).order_by('company', 'role_label', 'pk')
     if not state.personal:
@@ -28,7 +30,7 @@ def browse(request, workspace_id):
                  'role_label': row['role_label'], 'archived': row['archived']}
                 for row in load_applications(queryset)]
     visible = [row for row in eligible if state.archived or not row['archived']]
-    rows = [dict(row, detail_href=reverse('web:application-detail', args=[workspace.pk, row['id']])
+    rows = [dict(row, detail_href=reverse('web:application-detail', args=[workspace.pk, row['id']]) + detail_query
                  if row['section'] == 'applications' else None)
             for row in visible if row['section'] == state.section]
     withheld = state.section == 'personal' and not state.personal

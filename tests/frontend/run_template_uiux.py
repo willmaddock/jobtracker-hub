@@ -874,11 +874,11 @@ def main():
                   "!window.browseInjected && !document.querySelector('.browse-record script') && document.querySelector('.browse-record h3').textContent.includes('<script>')",first)
             check('UI06B metadata contains no document names paths counts or unsupported actions',
                   "!['PRIVATE BROWSE FILENAME','never-open/','UNKNOWN BROWSE EXCLUDED','TRASHED BROWSE EXCLUDED','HIDDEN CATEGORY NAME'].some(s=>document.body.innerText.includes(s)) && !document.querySelector('.browse-page [href*=preview],.browse-page [href*=download],.browse-page input[type=search]') && document.querySelectorAll('.browse-page form[method=post]').length===0",first)
-            check('UI06B Applications link only to the existing owned detail route',
-                  "[...document.querySelectorAll('.browse-record a')].every(a=>new URL(a.href).pathname==="+json.dumps(f"/app/w/{info['browse_workspace']}/applications/{info['browse_apps']['applications']}/")+" && !new URL(a.href).search)",first)
+            check('UI06C Applications link only to the existing owned detail route with allowlisted Browse context',
+                  "[...document.querySelectorAll('.browse-record a')].every(a=>new URL(a.href).pathname==="+json.dumps(f"/app/w/{info['browse_workspace']}/applications/{info['browse_apps']['applications']}/")+" && new URL(a.href).search==='?origin=browse&section=applications')",first)
             first.click('.browse-record .btn');first.wait("!!document.querySelector('.application-detail')")
-            check('UI06B existing detail preserves Pipeline return instead of inventing Browse origin',
-                  "new URL(document.querySelector('.detail-back').href).pathname.endsWith('/pipeline/') && !new URLSearchParams(location.search).has('origin')",first)
+            check('UI06C owned detail returns to its Browse origin without granting new record access',
+                  "new URL(document.querySelector('.detail-back').href).pathname==="+json.dumps(browse_path)+" && new URLSearchParams(location.search).get('origin')==='browse' && document.querySelector('.detail-back').textContent.includes('Back to Browse')",first)
             first.navigate(browse_url+'?section=personal')
             check('UI06B Personal has no content or misleading zero count before opt in',
                   "document.querySelector('.browse-empty h3').textContent==='Personal content is not included' && !document.querySelector('.browse-record') && document.querySelector('.browse-section[aria-current=page] .sub').textContent==='Not included' && !document.body.innerText.includes('Personal overview fixture')",first)
@@ -955,6 +955,66 @@ def main():
                   "(async()=>{let c=await(await fetch('/api/auth/csrf')).json();return(await fetch("+json.dumps(browse_url)+",{method:'POST',headers:{'X-CSRFToken':c.csrfToken}})).status===405})()",first)
             check('UI06B read navigation filters and HEAD leave domain state unchanged',
                   "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint==="+json.dumps(browse_before)+")",first)
+
+            # UI-06C: normalized return context survives native navigation and
+            # existing validation/revision conflicts. Writes use disposable data.
+            browse_detail_path = f"/app/w/{info['browse_workspace']}/applications/{info['browse_apps']['applications']}/"
+            browse_edit_path = browse_detail_path + 'edit/'
+            for archived, personal in [(False, False), (True, False), (False, True), (True, True)]:
+                browse_query = '?section=applications' + ('&archived=1' if archived else '') + ('&personal=1' if personal else '')
+                detail_query = '?origin=browse&' + browse_query[1:]
+                first.navigate(browse_url + browse_query + '&next=https://outside.invalid/&selected=999')
+                first.click('.browse-record .btn')
+                first.wait("!!document.querySelector('.application-detail')")
+                check('UI06C Detail normalizes return flags ' + str((archived, personal)),
+                      "location.search==="+json.dumps(detail_query)+" && document.querySelector('.detail-back').getAttribute('href')==="+json.dumps(browse_path+browse_query)+" && document.querySelector('.ni[aria-current=page]').getAttribute('aria-label')==='Browse by Section' && ![...document.querySelectorAll('a')].some(a=>a.href.includes('outside.invalid'))",first)
+                first.evaluate("document.querySelector('.application-edit-link').focus()")
+                first.key('Enter');first.wait("!!document.querySelector('.edit-form')")
+                check('UI06C keyboard Editing and Cancel retain return flags ' + str((archived, personal)),
+                      "location.search==="+json.dumps(detail_query)+" && document.querySelector('.edit-detail-back').getAttribute('href')==="+json.dumps(browse_detail_path+detail_query)+" && document.querySelector('.creation-actions a:not(.edit-browse-back)').getAttribute('href')==="+json.dumps(browse_detail_path+detail_query)+" && document.querySelector('.edit-browse-back').getAttribute('href')==="+json.dumps(browse_path+browse_query),first)
+                first.click('.creation-actions a:not(.edit-browse-back)');first.wait("!!document.querySelector('.application-detail')")
+                first.click('.detail-back');first.wait("!!document.querySelector('.browse-page')")
+                check('UI06C Back to Browse restores explicit visibility choices ' + str((archived, personal)),
+                      "location.search==="+json.dumps(browse_query)+" && document.querySelector('[name=archived]').checked==="+json.dumps(archived)+" && document.querySelector('[name=personal]').checked==="+json.dumps(personal),first)
+            check('UI06C read-only Detail Edit Cancel and Browse round trips preserve domain data',
+                  "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint==="+json.dumps(browse_before)+")",first)
+            browse_query = '?section=applications&archived=1&personal=1'
+            detail_query = '?origin=browse&' + browse_query[1:]
+            first.navigate(origin + browse_edit_path + detail_query)
+            first.evaluate("document.querySelector('#id_next_action_date').type='text';document.querySelector('#id_next_action_date').value='invalid';document.querySelector('#id_notes').value='UI06C retained draft';true")
+            first.click('button[value=save]');first.wait("!!document.querySelector('#edit-feedback')")
+            check('UI06C validation retains draft original revision and accessible Browse return',
+                  "document.querySelector('#id_notes').value==='UI06C retained draft' && document.querySelector('#id_next_action_date').getAttribute('aria-invalid')==='true' && document.querySelector('.edit-browse-back').getAttribute('href')==="+json.dumps(browse_path+browse_query)+" && document.activeElement.id==='edit-feedback'",first)
+            browse_revision = first.evaluate("document.querySelector('[name=expected_revision]').value")
+            browse_api = f"/api/workspaces/{info['browse_workspace']}/applications/{info['browse_apps']['applications']}/override/"
+            check('UI06C separate fixture write advances revision through the existing API',
+                  "(async()=>{const c=await(await fetch('/api/auth/csrf')).json();return(await fetch("+json.dumps(browse_api)+",{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':c.csrfToken},body:JSON.stringify({expected_revision:"+browse_revision+",notes:'UI06C newer saved notes'})})).status===200})()",first)
+            first.evaluate("document.querySelector('#id_next_action_date').value='';true")
+            first.click('button[value=save]');first.wait("!!document.querySelector('.edit-feedback[data-error-code=stale_revision]')")
+            check('UI06C stale conflict preserves draft revision and Browse links without a save button',
+                  "document.querySelector('#id_notes').value==='UI06C retained draft' && document.querySelector('[name=expected_revision]').value==="+json.dumps(browse_revision)+" && !document.querySelector('button[value=save]') && document.querySelector('.edit-current').textContent.includes('UI06C newer saved notes') && document.querySelector('.edit-browse-back').getAttribute('href')==="+json.dumps(browse_path+browse_query),first)
+            before_prepare = first.evaluate("fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint)")
+            first.click('#id_review_confirmed');first.click('button[value=prepare]')
+            first.wait("!!document.querySelector('button[value=save]')")
+            check('UI06C explicit conflict preparation retains Browse context and does not save',
+                  "location.search==="+json.dumps(detail_query)+" && document.querySelector('#id_notes').value==='UI06C retained draft' && fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint==="+json.dumps(before_prepare)+")",first)
+            for theme in ['light', 'dark']:
+                first.click('#account-trigger');first.click('[data-theme-set='+theme+']');first.key('Escape')
+                viewport(first,320,844)
+                first.evaluate("document.querySelector('.edit-browse-back').focus()")
+                check('UI06C narrow keyboard Browse return remains usable in ' + theme,
+                      "document.documentElement.scrollWidth<=innerWidth && document.activeElement.matches('.edit-browse-back') && getComputedStyle(document.activeElement).outlineStyle!=='none' && document.activeElement.getBoundingClientRect().right<=innerWidth",first)
+            viewport(first,1440)
+            first.click('button[value=save]');first.wait("!!document.querySelector('.application-detail')")
+            check('UI06C deliberate save returns to Detail with the same Browse context',
+                  "location.pathname==="+json.dumps(browse_detail_path)+" && location.search==="+json.dumps(detail_query)+" && document.querySelector('.application-notes').textContent==='UI06C retained draft'",first)
+            first.click('.detail-back');first.wait("!!document.querySelector('.browse-page')")
+            check('UI06C post-save Back to Browse restores section archive and Personal controls',
+                  "location.pathname==="+json.dumps(browse_path)+" && location.search==="+json.dumps(browse_query)+" && document.querySelector('[name=personal]').checked && document.querySelector('[name=archived]').checked",first)
+            first.navigate(origin + browse_detail_path + '?origin=browse&section=personal')
+            first.click('.detail-back');first.wait("!!document.querySelector('.browse-page')")
+            check('UI06C return to Personal never opts in implicitly',
+                  "new URLSearchParams(location.search).get('section')==='personal' && !document.querySelector('[name=personal]').checked && document.querySelector('.browse-empty h3').textContent==='Personal content is not included' && !document.body.innerText.includes('Personal overview fixture')",first)
             first.navigate(url)
 
             profile_url = origin + f"/app/account/profile/?workspace={info['workspace']}"

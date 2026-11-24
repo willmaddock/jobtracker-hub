@@ -35,16 +35,19 @@ def _record(workspace, application_id):
 def edit(request, workspace_id, application_id):
     workspace = _owned_workspace(request, workspace_id)
     application, projection = _record(workspace, application_id)
-    state = PipelineQuery.parse(request.GET).updated(selected=application.pk)
+    state = PipelineQuery.parse(request.GET, allow_browse=True).updated(selected=application.pk)
     detail_href = reverse('web:application-detail', args=[workspace.pk, application.pk]) + state.url()
     form = ApplicationEditForm(request.POST if request.method == 'POST' else None,
         application=application, projection=projection)
     attention = state.origin == 'attention'
-    context = _shell(request, workspace, 'attention' if attention else 'pipeline')
+    browse = state.origin == 'browse'
+    context = _shell(request, workspace, state.origin or 'pipeline')
     context.update(application_edit=True, application=projection, form=form,
-        attention_context=attention, return_context_label='Follow-ups' if attention else 'Applications',
+        attention_context=attention, browse_context=browse,
+        return_context_label='Browse by Section' if browse else 'Follow-ups' if attention else 'Applications',
         query_state=state, detail_href=detail_href,
-        return_href=(reverse('web:attention', args=[workspace.pk]) + state.url(selected=None)) if attention
+        return_href=(reverse('web:browse', args=[workspace.pk]) + state.for_browse().url()) if browse
+            else (reverse('web:attention', args=[workspace.pk]) + state.url(selected=None)) if attention
             else reverse('web:pipeline', args=[workspace.pk]) + state.url())
     status = 200
     if request.method == 'POST':

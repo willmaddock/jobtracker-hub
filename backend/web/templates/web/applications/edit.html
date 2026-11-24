@@ -47,6 +47,7 @@
       {% if conflict or uncertain %}<button class="btn" type="submit" name="action" value="review">Review current information</button><button class="btn pri" type="submit" name="action" value="prepare">Prepare another save</button>
       {% else %}<button class="btn pri" type="submit" name="action" value="save">Save changes</button>{% endif %}
       <a class="btn" href="{{ detail_href }}">Cancel and discard edits</a>
+      {% if browse_context %}<a class="btn edit-browse-back" href="{{ return_href }}">Back to Browse</a>{% endif %}
     </div>
   </form>
 </div>

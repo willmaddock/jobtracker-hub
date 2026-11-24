@@ -196,12 +196,16 @@ class BrowsePageTests(TestCase):
         self.assertEqual(self.ids(self.page({'section': 'credentials'})), [self.records['credentials'].pk])
         self.assertEqual(self.ids(second.get(self.url(self.second))), [self.second_app.pk])
 
-    def test_application_links_keep_existing_pipeline_return_and_no_browse_origin(self):
-        response = self.page(); row = response.context['rows'][0]
-        self.assertEqual(row['detail_href'], reverse('web:application-detail', args=[self.ws.pk, row['id']]))
+    def test_application_links_keep_owned_detail_route_and_normalized_browse_return(self):
+        response = self.page({'archived': '1', 'personal': '1'}); row = response.context['rows'][0]
+        self.assertEqual(urlsplit(row['detail_href']).path, reverse('web:application-detail', args=[self.ws.pk, row['id']]))
+        self.assertEqual(parse_qs(urlsplit(row['detail_href']).query),
+                         {'origin': ['browse'], 'section': ['applications'], 'archived': ['1'], 'personal': ['1']})
         detail = self.client.get(row['detail_href'])
-        self.assertEqual(urlsplit(detail.context['return_href']).path, reverse('web:pipeline', args=[self.ws.pk]))
-        self.assertNotContains(detail, 'Back to browse')
+        self.assertEqual(urlsplit(detail.context['return_href']).path, self.url())
+        self.assertEqual(parse_qs(urlsplit(detail.context['return_href']).query),
+                         {'section': ['applications'], 'archived': ['1'], 'personal': ['1']})
+        self.assertContains(detail, 'Back to Browse')
 
     def test_other_sections_have_no_record_detail_or_edit_links(self):
         for key in self.records:

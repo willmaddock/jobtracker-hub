@@ -2,6 +2,7 @@
 from dataclasses import dataclass, replace
 from urllib.parse import urlencode
 
+from .browse_query import BrowseQuery
 
 STATUSES = ["drafted", "applied", "interviewing", "ghosted", "rejected", "unknown"]
 SORTS = [("recent", "Recently applied"), ("company", "Company A to Z"), ("quiet", "Longest quiet")]
@@ -18,11 +19,18 @@ class PipelineQuery:
     selected: int | None = None
     origin: str = ""
     attention: str = ""
+    section: str = "applications"
+    personal: bool = False
 
     @classmethod
-    def parse(cls, query, *, origin=None):
+    def parse(cls, query, *, origin=None, allow_browse=False):
         # Navigation origin is an allowlisted page name, never a supplied return URL.
-        origin = "attention" if (origin or query.get("origin")) == "attention" else ""
+        origin = origin or query.get("origin")
+        origins = {"attention", "browse"} if allow_browse else {"attention"}
+        origin = origin if origin in origins else ""
+        if origin == "browse":
+            browse = BrowseQuery.parse(query)
+            return cls(origin=origin, section=browse.section, archived=browse.archived, personal=browse.personal)
         sorts = ATTENTION_SORTS if origin else SORTS
         raw_id = query.get("selected", "").strip()
         # Bound parsing to positive signed-bigint IDs, including adversarial input.
@@ -44,9 +52,16 @@ class PipelineQuery:
         return replace(self, **changes)
 
     def for_pipeline(self):
-        return self.updated(origin="", attention="", sort=self.sort if self.sort in dict(SORTS) else "recent")
+        return self.updated(origin="", attention="", section="applications", personal=False,
+                            sort=self.sort if self.sort in dict(SORTS) else "recent")
+
+    def for_browse(self):
+        return BrowseQuery(section=self.section, archived=self.archived, personal=self.personal)
 
     def items(self, exclude=()):
+        if self.origin == "browse":
+            return [(key, value) for key, value in [("origin", "browse"), *self.for_browse().items()]
+                    if key not in exclude]
         values = [("view", self.view), ("sort", self.sort)]
         if self.q:
             values.append(("q", self.q))
