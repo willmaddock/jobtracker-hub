@@ -1,0 +1,21 @@
+{% extends 'web/base.html' %}
+{% load gateway_forms %}
+{% block title %}{{ form_title }} · JobTracker Hub{% endblock %}
+{% block content %}
+<div class="document-page document-management">
+  <a class="detail-back document-back" href="{{ document.detail_href }}">← Back to document metadata</a>
+  <header><p class="eyebrow">Document metadata · {{ workspace.name }}</p><h1>{{ form_title }}</h1></header>
+  <section class="card" aria-labelledby="saved-document-title">
+    <h2 id="saved-document-title">Latest saved metadata at page load</h2>
+    <dl class="document-facts"><div><dt>Filename</dt><dd>{{ document.filename }}</dd></div><div><dt>Effective classification</dt><dd>{{ document.type_label }}</dd></div><div><dt>Automatic classification</dt><dd>{{ document.detected_type_label }}</dd></div><div><dt>Classification source</dt><dd>{{ document.classification_origin }}</dd></div></dl>
+    <p class="sub" id="document-stale-notice">This form does not detect stale edits. Another session may change this document after the page loads. Saving can replace newer metadata. Review the saved metadata before making a change.</p>
+    {% if unknown_correction and classification %}<p class="sub">The saved correction is not one of the supported choices. Choose a supported value or explicitly clear the correction.</p>{% endif %}
+  </section>
+  <form class="card creation-form document-form" action="{{ form_action }}" method="post" novalidate aria-describedby="document-stale-notice">
+    {% csrf_token %}{% gateway_context %}
+    {% if form.errors %}<div class="creation-errors" id="document-errors" role="alert" tabindex="-1" autofocus><h2>Review this change</h2>{{ form.non_field_errors }}<ul>{% for field in form %}{% for error in field.errors %}<li><a href="#{{ field.id_for_label }}">{{ field.label }}: {{ error }}</a></li>{% endfor %}{% endfor %}</ul></div>{% endif %}
+    {% for field in form %}<div class="creation-field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}<p class="sub" id="{{ field.id_for_label }}_help">{% if classification %}Choose a supported classification or explicitly clear the manual correction. Automatic classification is retained separately.{% else %}Changes the display filename and automatic classification. The stored file and its contents stay in place.{% endif %}</p><div class="creation-field-errors" id="{{ field.id_for_label }}_errors">{{ field.errors }}</div></div>{% endfor %}
+    <div class="creation-actions">{% if uncertain %}<a class="btn pri document-review" href="{{ document.detail_href }}">Review saved metadata</a>{% else %}<button class="btn pri" type="submit">{% if classification %}Save classification{% else %}Save filename{% endif %}</button>{% endif %}<a class="btn" href="{{ document.detail_href }}">Cancel</a><a href="{{ library_href }}">Document Library</a></div>
+  </form>
+</div>
+{% endblock %}

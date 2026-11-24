@@ -283,3 +283,9 @@ h1{font-size:28px;line-height:1.25}
 .document-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
 .document-facts>div{min-width:0}.document-facts dt{font-size:13px;color:var(--soft)}.document-facts dd{margin:6px 0 0}
 @media(max-width:760px){.document-records,.document-facts{grid-template-columns:minmax(0,1fr)}.document-filters{align-items:stretch;flex-direction:column}.document-filters>div{flex:auto}}
+.document-actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: 1rem; }
+.document-management { max-width: 64rem; }
+.document-form { margin-block-start: 1rem; }
+.document-form input, .document-form select { max-width: 100%; min-width: 0; }
+.document-form .creation-actions { flex-wrap: wrap; }
+.document-form .creation-errors, .document-form .errorlist { overflow-wrap: anywhere; }

@@ -3,7 +3,7 @@
     {% if workspace %}
       <li><a href="{% url 'web:pipeline' workspace.pk %}" title="{{ workspace.name }}">{{ workspace.name }}</a></li>
       {% if document_page %}
-        {% if document_metadata %}<li><a href="{{ library_href }}">Document Library</a></li><li aria-current="page"><span class="breadcrumb-current">Document metadata</span></li>
+        {% if document_metadata %}<li><a href="{{ library_href }}">Document Library</a></li><li aria-current="page"><span class="breadcrumb-current">{% if document_management %}{{ form_title }}{% else %}Document metadata{% endif %}</span></li>
         {% else %}<li aria-current="page"><span class="breadcrumb-current">Document Library</span></li>{% endif %}
       {% elif application_detail or application_create or application_edit %}
         <li><a href="{{ return_href }}">{{ return_context_label|default:'Applications' }}</a></li>

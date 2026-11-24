@@ -5,6 +5,7 @@
   <a class="detail-back document-back" href="{{ library_href }}">← Back to Document Library</a>
   {% if document %}
     <header><p class="eyebrow">Document metadata · {{ workspace.name }}</p><h1>{{ document.filename }}</h1><p class="sub">{{ document.type_label }} · {{ document.classification_origin }}</p></header>
+    <nav class="document-actions" aria-label="Document metadata actions"><a class="btn document-rename" href="{% url 'web:document-rename' workspace.pk document.id %}{{ query_state.url }}">Rename document</a><a class="btn document-classification" href="{% url 'web:document-classification' workspace.pk document.id %}{{ query_state.url }}">Correct classification</a></nav>
     <section class="card" aria-labelledby="document-information-title">
       <h2 id="document-information-title">Document information</h2>
       <dl class="document-facts">

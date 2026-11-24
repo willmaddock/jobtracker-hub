@@ -1052,7 +1052,7 @@ def main():
             check('UI07A keyboard opens metadata detail with dates size type and supported association',
                   "location.pathname==="+json.dumps(document_detail_path)+" && document.querySelector('h1').textContent.includes('Résumé & references') && document.querySelector('.document-facts').textContent.includes('2048 bytes') && document.querySelector('.document-facts').textContent.includes('Evidence event recorded') && document.querySelector('.document-application').pathname==="+json.dumps(f"/app/w/{info['document_workspace']}/applications/{info['document_app']}/"),first)
             check('UI07A detail withholds storage references hashes extraction and unsupported actions',
-                  "!['DO-NOT-RESOLVE','internal-secret',"+json.dumps('e'*64)+"].some(x=>document.body.innerText.includes(x)) && !document.querySelector('.document-detail iframe,.document-detail embed,.document-detail object,.document-detail [download],.document-detail input[type=file]') && ![...document.querySelectorAll('.document-detail a')].some(a=>/rename|reclassify|preview|download|delete|restore/.test(a.href))",first)
+                  "!['DO-NOT-RESOLVE','internal-secret',"+json.dumps('e'*64)+"].some(x=>document.body.innerText.includes(x)) && !document.querySelector('.document-detail iframe,.document-detail embed,.document-detail object,.document-detail [download],.document-detail input[type=file]') && ![...document.querySelectorAll('.document-detail a')].some(a=>/preview|download|delete|restore|upload/.test(a.href)) && document.querySelector('.document-rename').pathname==="+json.dumps(document_detail_path+'rename/')+" && document.querySelector('.document-classification').pathname==="+json.dumps(document_detail_path+'classification/'),first)
             first.click('.document-application');first.wait("!!document.querySelector('.application-detail')")
             check('UI07A association opens existing application detail without changing its navigation contract',
                   "document.body.innerText.includes('Document company') && new URL(document.querySelector('.detail-back').href).pathname.endsWith('/pipeline/')",first)
@@ -1127,6 +1127,71 @@ def main():
             viewport(first,1440)
             check('UI07A all metadata navigation filtering and rejected writes preserve domain state and avoid storage',
                   "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint==="+json.dumps(documents_before)+" && x.document_storage_attempts.length===0)",first)
+            # UI-07B.2 uses a separate synthetic file. Only the existing service's
+            # derivation may read its bytes; ordinary metadata reads remain guarded.
+            mutation_path = f"/app/w/{info['mutation_workspace']}/documents/{info['mutation_document']}/"
+            rename_url = origin + mutation_path + 'rename/'
+            classification_url = origin + mutation_path + 'classification/'
+            mutation_query = '?q=resume&doc_type=resume&archived=1&personal=1'
+            first.navigate(rename_url + mutation_query)
+            check('UI07B2 rename page exposes metadata fields safe context and honest stale-edit notice',
+                  "document.querySelector('#id_new_filename').value==='resume.txt' && document.querySelector('.document-form').action==="+json.dumps(rename_url+mutation_query)+" && document.querySelector('.document-back').search==="+json.dumps(mutation_query)+" && document.body.innerText.includes('does not detect stale edits') && !document.querySelector('[name=expected_revision],input[type=file],iframe,embed,object')",first)
+            mutation_before = first.evaluate("fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.domain_fingerprint)")
+            check('UI07B2 GET and HEAD do not derive mutate or read storage',
+                  "Promise.all([fetch(location.href,{method:'HEAD'}),fetch("+json.dumps(classification_url)+")]).then(rs=>rs.every(r=>r.status===200)).then(ok=>fetch('/__fixture/state/').then(r=>r.json()).then(x=>ok && x.domain_fingerprint==="+json.dumps(mutation_before)+" && x.document_derivations===0 && x.derivation_storage.length===0 && x.document_storage_attempts.length===0))",first)
+            first.evaluate("document.querySelector('#id_new_filename').value='../invalid.txt';true")
+            first.click('.document-form button[type=submit]');first.wait("!!document.querySelector('#document-errors')")
+            check('UI07B2 filename errors retain input associate feedback and focus the error summary',
+                  "document.querySelector('#id_new_filename').value==='../invalid.txt' && document.querySelector('#id_new_filename').getAttribute('aria-invalid')==='true' && document.querySelector('#id_new_filename').getAttribute('aria-describedby').split(' ').every(id=>document.getElementById(id)) && document.querySelector('#document-errors').getAttribute('role')==='alert' && document.activeElement.id==='document-errors'",first)
+            first.click('#document-errors a');first.wait("document.activeElement.id==='id_new_filename'")
+            check('UI07B2 error link gives keyboard users access to the retained field',
+                  "getComputedStyle(document.activeElement).outlineStyle!=='none'",first)
+            first.evaluate("document.querySelector('#id_new_filename').value='cover-letter.txt';true")
+            first.click('.document-form button[type=submit]');first.wait("!!document.querySelector('.document-detail')")
+            check('UI07B2 successful rename returns to metadata with normalized filters',
+                  "location.pathname==="+json.dumps(mutation_path)+" && location.search==="+json.dumps(mutation_query)+" && document.querySelector('h1').textContent==='cover-letter.txt' && document.querySelector('.document-facts').textContent.includes('Cover letter') && document.body.innerText.includes('Document renamed.')",first)
+            check('UI07B2 changed rename derives once caches extraction and preserves bytes and identity',
+                  "fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.document_derivations===1 && x.document_extractions===1 && x.derivation_storage.filter(y=>y==='open').length===1 && x.document_bytes_unchanged && x.document_key_unchanged && x.document_storage_attempts.length===0)",first)
+            first.click('.document-rename');first.wait("!!document.querySelector('#id_new_filename')")
+            first.click('.document-form button[type=submit]');first.wait("!!document.querySelector('.document-detail')")
+            check('UI07B2 repeat rename is an unchanged result without repeated derivation',
+                  "document.body.innerText.includes('No changes were needed.') && fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.document_derivations===1)",first)
+            first.click('.document-classification');first.wait("!!document.querySelector('#id_doc_type_override')")
+            check('UI07B2 correction distinguishes effective automatic and manual classification',
+                  "document.querySelector('#id_doc_type_override').value==='__automatic__' && document.querySelector('.document-facts').textContent.includes('Automatic classification') && ![...document.querySelector('#id_doc_type_override').options].some(o=>o.value==='invented')",first)
+            first.evaluate("document.querySelector('#id_doc_type_override').value='rejection_notice';true")
+            first.click('.document-form button[type=submit]');first.wait("!!document.querySelector('.document-detail')")
+            check('UI07B2 correction uses the native form and retains detected classification',
+                  "document.querySelector('.document-facts').textContent.includes('Rejection notice') && document.querySelector('.document-facts').textContent.includes('Cover letter') && document.body.innerText.includes('Manual correction') && document.body.innerText.includes('Classification updated.')",first)
+            first.click('.document-classification');first.wait("!!document.querySelector('#id_doc_type_override')")
+            first.click('.document-form button[type=submit]');first.wait("!!document.querySelector('.document-detail')")
+            check('UI07B2 repeat correction is a no-op without derivation',
+                  "document.body.innerText.includes('No changes were needed.') && fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.document_derivations===2)",first)
+            first.click('.document-classification');first.wait("!!document.querySelector('#id_doc_type_override')")
+            first.evaluate("document.querySelector('#id_doc_type_override').value='__automatic__';true")
+            first.click('.document-form button[type=submit]');first.wait("!!document.querySelector('.document-detail')")
+            check('UI07B2 explicit clear restores automatic classification without replacing bytes or rereading cached content',
+                  "document.querySelector('.document-facts').textContent.includes('Cover letter') && document.body.innerText.includes('Automatic classification') && fetch('/__fixture/state/').then(r=>r.json()).then(x=>x.document_derivations===3 && x.derivation_storage.filter(y=>y==='open').length===1 && x.document_bytes_unchanged && x.document_key_unchanged && x.document_storage_attempts.length===0)",first)
+            for theme in ['light','dark']:
+                first.click('#account-trigger');first.click('[data-theme-set='+theme+']');first.key('Escape')
+                for width in [1440,390,320]:
+                    viewport(first,width,900)
+                    for kind, target, selector in [('rename',rename_url,'#id_new_filename'),('classification',classification_url,'#id_doc_type_override')]:
+                        first.navigate(target)
+                        check('UI07B2 '+kind+' form fits '+theme+' '+str(width),
+                              "document.documentElement.scrollWidth<=innerWidth && document.querySelector('.document-form').getBoundingClientRect().right<=innerWidth && document.querySelector("+json.dumps(selector)+").getBoundingClientRect().right<=innerWidth",first)
+                        first.evaluate("document.querySelector("+json.dumps(selector)+").focus()")
+                        first.key('Tab')
+                        check('UI07B2 '+kind+' save has visible keyboard focus '+theme+' '+str(width),
+                              "document.activeElement.matches('.document-form button[type=submit]') && getComputedStyle(document.activeElement).outlineStyle!=='none'",first)
+                        ax=first.command('Accessibility.getFullAXTree')['nodes']
+                        check('UI07B2 '+kind+' field has an accessible label '+theme+' '+str(width),
+                              json.dumps(any(n.get('name',{}).get('value')==('Filename' if kind=='rename' else 'Classification correction') and n.get('role',{}).get('value') in ('textbox','combobox') for n in ax)),first)
+                        # Keep fixed offscreen skip-link positioning out of the
+                        # full-page overview; keyboard focus was asserted above.
+                        first.evaluate('window.scrollTo(0,0)')
+                        shot(first,'ui07b2-'+kind+'-'+theme+'-'+str(width),full_page=True)
+            viewport(first,1440)
             first.navigate(url)  # Restore the original workspace for the account-menu regression below.
 
             profile_url = origin + f"/app/account/profile/?workspace={info['workspace']}"
@@ -1381,6 +1446,16 @@ def main():
                 check('UI07A metadata detail fits measured actual 200% zoom at width '+str(width),
                       "devicePixelRatio===2 && document.documentElement.scrollWidth<=innerWidth && !!document.querySelector('.document-facts')",zoomed)
                 shot(zoomed,'ui07a-detail-zoom200-'+str(width),full_page=True)
+                for kind, target in [('rename',rename_url),('classification',classification_url)]:
+                    zoomed.navigate(target)
+                    check('UI07B2 '+kind+' fits measured actual 200% zoom at width '+str(width),
+                          "devicePixelRatio===2 && document.documentElement.scrollWidth<=innerWidth && document.querySelector('.document-form').getBoundingClientRect().right<=innerWidth",zoomed)
+                    zoomed.evaluate("document.querySelector('.document-form input:not([type=hidden]),.document-form select').focus()")
+                    zoomed.key('Tab')
+                    check('UI07B2 '+kind+' zoom retains visible keyboard save at width '+str(width),
+                          "document.activeElement.matches('.document-form button[type=submit]') && getComputedStyle(document.activeElement).outlineStyle!=='none'",zoomed)
+                    zoomed.evaluate('window.scrollTo(0,0)')
+                    shot(zoomed,'ui07b2-'+kind+'-zoom200-'+str(width),full_page=True)
                 zoomed.navigate(detail_url)
             (artifacts / 'ui04a-zoom-measurements.json').write_text(json.dumps(zoom_measurements, indent=2))
 

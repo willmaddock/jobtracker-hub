@@ -5,6 +5,7 @@ exist only in this test process; product routes/views are included unchanged.
 """
 import argparse
 from contextlib import ExitStack
+from contextvars import ContextVar
 from datetime import timedelta
 import hashlib
 import json
@@ -56,6 +57,7 @@ def main():
         from django.contrib.auth.decorators import login_required
         from django.contrib.staticfiles.views import serve as static_serve
         from django.core.management import call_command
+        from django.core.files.uploadedfile import SimpleUploadedFile
         from django.core.wsgi import get_wsgi_application
         from django.http import HttpResponse, JsonResponse
         from django.shortcuts import redirect
@@ -63,7 +65,7 @@ def main():
         from django.utils import timezone
         from accounts.models import User, Workspace
         from applications.models import Application, Override, StatusHistory
-        from documents.models import Category, CategoryMembership, Document, DocumentOverride
+        from documents.models import Category, CategoryMembership, Document, DocumentOverride, DocumentExtraction
 
         call_command("migrate", verbosity=0)  # only the new temporary fixture DB
         owner = User.objects.create_user("ui01-demo", password="disposable-ui01-password",
@@ -205,6 +207,17 @@ def main():
             file='DO-NOT-RESOLVE', filename='INCONSISTENT LIBRARY ONLY.pdf', doc_type='other', size=1)
         metadata_document(document_app, '/private/DO NOT DISCLOSE/Shown-name.pdf', 'other')
         metadata_document(document_other_app, 'SECOND LIBRARY ONLY.pdf')
+        mutation_workspace = Workspace.objects.create(owner=owner, name='Disposable document changes')
+        mutation_app = Application.objects.create(workspace=mutation_workspace, section='applications', company='Fictional document changes', status='applied')
+        mutation_content = b'Harmless fictional document for native form regression.\n'
+        mutation_document = Document.objects.create(workspace=mutation_workspace, application=mutation_app,
+            file=SimpleUploadedFile('resume.txt', mutation_content), filename='resume.txt', ext='.txt', doc_type='resume',
+            content_hash=hashlib.sha256(mutation_content).hexdigest(), size=len(mutation_content))
+        mutation_key = mutation_document.file.name
+        mutation_file = Path(settings.MEDIA_ROOT) / mutation_key
+        deriving_mutation = ContextVar('ui07b2_derivation', default=False)
+        derivation_calls = []
+        derivation_storage = []
         storage_attempts = []
         mfa_info = {}
         if args.mfa_required:
@@ -233,9 +246,13 @@ def main():
                              "next_action": override.next_action if override else None,
                              "activity_override": str(override.activity_override) if override else None})
             domain = {model._meta.label: list(model.objects.order_by("pk").values())
-                      for model in [Application, Override, StatusHistory, Workspace, Category, CategoryMembership, Document, DocumentOverride]}
+                      for model in [Application, Override, StatusHistory, Workspace, Category, CategoryMembership, Document, DocumentOverride, DocumentExtraction]}
             fingerprint = hashlib.sha256(json.dumps(domain, sort_keys=True, default=str).encode()).hexdigest()
             return JsonResponse({"applications": rows, "domain_fingerprint": fingerprint,
+                                 "document_derivations": len(derivation_calls), "derivation_storage": derivation_storage,
+                                 "document_bytes_unchanged": mutation_file.read_bytes() == mutation_content,
+                                 "document_key_unchanged": Document.objects.get(pk=mutation_document.pk).file.name == mutation_key,
+                                 "document_extractions": DocumentExtraction.objects.filter(workspace=mutation_workspace).count(),
                                  "document_storage_attempts": storage_attempts})
 
         @login_required
@@ -257,6 +274,7 @@ def main():
                                  "browse_workspace": browse_workspace.pk,
                                  "document_workspace": document_workspace.pk, "document_second": document_second.pk,
                                  "document_app": document_app.pk, "document": main_document.pk,
+                                 "mutation_workspace": mutation_workspace.pk, "mutation_document": mutation_document.pk,
                                  "credential_document": credential_document.pk, "personal_document": personal_document.pk,
                                  "archived_document": archived_document.pk, "trashed_document": trashed_document.pk,
                                  "parent_trashed_document": parent_trashed_document.pk,
@@ -287,11 +305,30 @@ def main():
 
         application = get_wsgi_application()
         with ExitStack() as storage_guards, make_server("127.0.0.1", args.port, application, server_class=Server, handler_class=Quiet) as server:
-            # Installed only after disposable fixture creation. No document storage
-            # operation is allowed during these metadata/template browser checks.
+            # Read-only pages retain the strict storage sentinels. Only the existing
+            # real derivation of the dedicated mutation fixture may read its bytes.
+            # No URL generation or storage mutation is permitted in either case.
+            from applications.derivation import derive_application
+
+            def guarded_derivation(*, actor, workspace, application_id):
+                if workspace.pk != mutation_workspace.pk or application_id != mutation_app.pk:
+                    return derive_application(actor=actor, workspace=workspace, application_id=application_id)
+                derivation_calls.append(application_id)
+                token = deriving_mutation.set(True)
+                try:
+                    return derive_application(actor=actor, workspace=workspace, application_id=application_id)
+                finally:
+                    deriving_mutation.reset(token)
+
+            storage_guards.enter_context(patch('applications.derivation.derive_application', side_effect=guarded_derivation))
             storage = Document._meta.get_field('file').storage
-            for operation in ('url', 'open', 'exists', 'path', 'save'):
-                def forbidden_storage(*args, operation=operation, **kwargs):
+            for operation in ('url', 'open', 'exists', 'path', 'save', 'delete'):
+                original = getattr(storage, operation)
+
+                def forbidden_storage(*args, operation=operation, original=original, **kwargs):
+                    if operation in ('open', 'path') and deriving_mutation.get() and args and args[0] == mutation_key:
+                        derivation_storage.append(operation)
+                        return original(*args, **kwargs)
                     storage_attempts.append(operation)
                     raise AssertionError('Document storage access is forbidden in metadata fixtures')
                 storage_guards.enter_context(patch.object(storage, operation, side_effect=forbidden_storage))
