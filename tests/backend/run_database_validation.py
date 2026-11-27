@@ -179,7 +179,7 @@ def cleanup(run):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--postgres-bin", help="Defaults to brew --prefix postgresql@17/bin")
-    parser.add_argument("--plan", choices=["runtime", "postgres", "extraction"], required=True)
+    parser.add_argument("--plan", choices=["runtime", "postgres", "extraction", "uploads"], required=True)
     parser.add_argument("--report-dir")
     args = parser.parse_args()
     prefix = subprocess.check_output([shutil.which("brew") or "/opt/homebrew/bin/brew",
@@ -247,6 +247,14 @@ def main():
         ]
         if args.plan == "postgres":
             commands = [entry for entry in commands if entry[1] == "test_postgres"]
+        if args.plan == "uploads":
+            commands = [
+                ("uploads-postgres", "test_postgres", ["test", "documents.tests.test_upload_contract",
+                 "documents.tests.test_upload_recovery", "documents.tests.test_upload_concurrency",
+                 "applications.tests.test_edit_revision", "core.tests_lifecycle", "--noinput"], 300),
+                ("upload-migration-check", "test_postgres", ["makemigrations", "documents", "--check", "--dry-run"], 60),
+                ("upload-system-check", "test_postgres", ["check"], 60),
+            ]
         for name, settings, command, timeout in commands:
             verify_server(load_manifest(manifest))
             invocation = [python, "manage.py", *command, "--settings=config.settings." + settings]

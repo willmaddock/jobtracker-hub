@@ -202,7 +202,7 @@ class DerivationTests(APITestCase):
 
     def test_real_upload_extracts_and_rename_changes_status_not_activity(self):
         response = self.client.post(f"/api/workspaces/{self.ws.pk}/applications/{self.app.pk}/documents/",
-            {"files": [SimpleUploadedFile("resume.txt", b"new user upload")]})
+            {"files": [SimpleUploadedFile("resume.txt", b"new user upload")]}, HTTP_IDEMPOTENCY_KEY="derivation-upload-fixture")
         self.assertEqual(response.status_code, 201, response.data)
         document = Document.objects.get()
         self.app.refresh_from_db()

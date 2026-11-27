@@ -38,7 +38,9 @@ class HubSettings(models.Model):
 
 
 class ApplicationRequestIntent(models.Model):
-    """Compact synchronous Application/Category intent, retained until workspace deletion.
+    """Compact Application/Category/upload identity, retained until workspace deletion.
+
+    Upload execution lives in UploadBatch; kind=upload does not use result FKs here.
 
     No request bodies or descriptive result snapshots. A null result on a completed
     intent is terminal removal, never permission to allocate again.

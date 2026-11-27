@@ -11,6 +11,7 @@ from accounts.models import Workspace
 from documents.models import Document
 
 from ..models import Application
+from documents.tests.test_upload_contract import pdf_bytes
 
 
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
@@ -54,11 +55,11 @@ class ListApplicationDocumentsTests(ApplicationDocumentsAPITestCase):
 class UploadApplicationDocumentsTests(ApplicationDocumentsAPITestCase):
     def test_uploads_and_classifies(self):
         self.client.login(username="alice", password="pw123456")
-        upload = SimpleUploadedFile("Cover Letter.pdf", b"cover letter bytes")
+        upload = SimpleUploadedFile("Cover Letter.pdf", pdf_bytes())
         response = self.client.post(
             reverse("application-documents", args=[self.workspace.pk, self.application.id]),
             {"files": [upload]},
-            format="multipart",
+            format="multipart", HTTP_IDEMPOTENCY_KEY="existing-document-upload-key",
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(len(response.data["documents"]), 1)
@@ -72,11 +73,11 @@ class UploadApplicationDocumentsTests(ApplicationDocumentsAPITestCase):
             reverse("application-documents", args=[self.workspace.pk, self.application.id]),
             {
                 "files": [
-                    SimpleUploadedFile("resume.pdf", b"resume bytes"),
-                    SimpleUploadedFile("cover-letter.pdf", b"cover bytes"),
+                    SimpleUploadedFile("resume.pdf", pdf_bytes()),
+                    SimpleUploadedFile("cover-letter.pdf", pdf_bytes()),
                 ]
             },
-            format="multipart",
+            format="multipart", HTTP_IDEMPOTENCY_KEY="existing-document-upload-key",
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(Document.objects.filter(application=self.application).count(), 2)
@@ -86,6 +87,6 @@ class UploadApplicationDocumentsTests(ApplicationDocumentsAPITestCase):
         response = self.client.post(
             reverse("application-documents", args=[self.workspace.pk, self.other_application.id]),
             {"files": [SimpleUploadedFile("resume.pdf", b"x")]},
-            format="multipart",
+            format="multipart", HTTP_IDEMPOTENCY_KEY="existing-document-upload-key",
         )
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)

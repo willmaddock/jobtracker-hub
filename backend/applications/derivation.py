@@ -15,7 +15,7 @@ from rest_framework.exceptions import NotFound
 
 from applications.creation import lock_workspace
 from applications.models import Application, Override, StatusHistory
-from documents.extraction import EXTRACTOR_VERSION, get_or_extract
+from documents.extraction import EXTRACTOR_VERSION, get_or_extract, prepared_document_key, prepared_hash_key
 from documents.models import Document, DocumentExtraction
 from documents.services import effective_doc_type
 from .editing import UNVERSIONED, claim_revision
@@ -60,9 +60,9 @@ def calendar_day(value, zone):
     return value if isinstance(value, date) else None
 
 
-def validate_cache_scope(workspace, documents):
+def validate_cache_scope(workspace, documents, *, prepared=False):
     caches = DocumentExtraction.objects.filter(workspace=workspace,
-        content_hash__in=[d.content_hash for d in documents], document__isnull=False)
+        content_hash__in=[d.content_hash for d in documents if not prepared or prepared_hash_key(d.content_hash)], document__isnull=False)
     if caches.exclude(document__workspace=workspace).exists() or caches.exclude(
             document__application__workspace=workspace).exists():
         raise NotFound()
@@ -104,7 +104,7 @@ def _bound(facts, zone, last=False):
         value, None, {"precision": "instant", "documents": support})
 
 
-def _derive_locked(application, *, previous=None, source="automatic", record_history=True):
+def _derive_locked(application, *, previous=None, source="automatic", record_history=True, prepared=None):
     if application.is_trashed:
         # Parent lifecycle retains its last valid business snapshot.
         return application
@@ -112,13 +112,17 @@ def _derive_locked(application, *, previous=None, source="automatic", record_his
     previous = effective_status(application) if previous is None else previous
     documents = list(Document.objects.live().filter(workspace=workspace, application=application)
                      .order_by("pk").select_for_update())
-    validate_cache_scope(workspace, documents)
+    validate_cache_scope(workspace, documents, prepared=prepared is not None)
     facts, inputs, confirmations = [], [], []
     incomplete = False
     conflicted = False
     for document in documents:
         kind = effective_doc_type(document)
-        extraction = get_or_extract(document)
+        if prepared is not None:
+            # Upload publication forbids storage fallback under the workspace gate.
+            extraction = prepared[prepared_document_key(document)]
+        else:
+            extraction = get_or_extract(document)
         value, selected = _source(document, kind, extraction)
         facts.append((value, document.pk, selected))
         evidence = extraction.get("date_evidence", {})

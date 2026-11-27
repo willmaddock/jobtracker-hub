@@ -134,7 +134,7 @@ class LifecycleTests(APITestCase):
                              (f'documents/{self.docs[0].pk}/rename/', {'new_filename': 'no.txt'})]:
             self.assertEqual(self.client.post(self.url(suffix), body, format='json').status_code, 409)
         self.assertEqual(self.client.post(self.url(f'applications/{self.app.pk}/documents/'),
-                         {'files': [SimpleUploadedFile('no.txt', b'no')]}).status_code, 409)
+                         {'files': [SimpleUploadedFile('no.txt', b'no')]}, HTTP_IDEMPOTENCY_KEY='trashed-parent-upload').status_code, 409)
         self.assertEqual(self.client.get(self.url(f'applications/{self.app.pk}/dossier/')).status_code, 409)
         self.assertEqual(self.client.get(self.url('search/'), {'q': 'evidence'}).data, [])
         self.assertEqual(self.client.get(self.url('browse/'), {'show_archived': True}).data, {})

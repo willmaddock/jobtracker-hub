@@ -262,3 +262,6 @@ class CategoryMembership(models.Model):
         if app_workspace is None or category_workspace is None or app_workspace != category_workspace:
             raise ValidationError("Application and Category must belong to the same workspace.")
         return super().save(*args, **kwargs)
+
+# Register additive upload ledger models; existing document identity is unchanged.
+from .upload_models import UploadAttempt, UploadBatch, UploadEntry  # noqa: E402,F401

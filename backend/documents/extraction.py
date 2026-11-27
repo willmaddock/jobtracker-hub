@@ -47,15 +47,32 @@ from __future__ import annotations
 
 import re
 
+
 from django.utils import timezone
 
-from . import date_extract, role_extract
+from .content_extract import (extraction_facts, extract_contacts, extract_emails, extract_phones, extract_urls)  # noqa: F401
 from .models import Document, DocumentExtraction
 
 # Version 4 retains date claims and conflicts instead of selecting a first date.
 EXTRACTOR_VERSION = "4"
 
 SUPPORTED_TEXT_EXTENSIONS = {".pdf", ".txt"}
+
+
+def prepared_hash_key(content_hash):
+    """Only an actual digest can share upload preparation/cache identity.
+
+    Keep the original spelling: existing cache lookup is case-sensitive. Do not
+    manufacture, normalize or backfill hashes on retained documents.
+    """
+    if isinstance(content_hash, str) and re.fullmatch(r'[0-9a-fA-F]{64}', content_hash):
+        return 'hash:' + content_hash
+    return None
+
+
+def prepared_document_key(document):
+    """Unusable/missing hashes are private per-Document facts, never shared cache."""
+    return prepared_hash_key(document.content_hash) or f'document:{document.pk}'
 
 
 # --- text extraction ---------------------------------------------------------
@@ -68,128 +85,20 @@ def extract_text_from_document(document: Document) -> tuple[str, bool, str | Non
     operation. Reads through Document.file.open(), which works
     identically against local storage (dev/test) or S3 (prod) --
     see module docstring."""
+    from .content_extract import extract_stream
     ext = (document.ext or "").lower()
-
-    if ext == ".txt":
-        try:
-            with document.file.open("rb") as fh:
-                raw = fh.read()
-            return raw.decode("utf-8", errors="replace"), True, None
-        except OSError as e:
-            return "", False, str(e)
-
-    if ext == ".pdf":
-        try:
-            from pypdf import PdfReader
-            from pypdf.errors import PdfReadError
-
-            with document.file.open("rb") as fh:
-                reader = PdfReader(fh)
-                if reader.is_encrypted:
-                    # Try an empty-password unlock (common for "owner
-                    # password only" PDFs); if that fails, report it
-                    # rather than crash.
-                    try:
-                        reader.decrypt("")
-                    except Exception:
-                        return "", False, "PDF is encrypted/password-protected"
-                parts = []
-                for page in reader.pages:
-                    try:
-                        parts.append(page.extract_text() or "")
-                    except Exception:
-                        continue  # one bad page shouldn't sink the whole document
-                return "\n".join(parts), True, None
-        except (PdfReadError, Exception) as e:  # noqa: BLE001 - deliberately broad, see docstring
-            return "", False, str(e)
-
-    return "", False, f"Unsupported file type for extraction: {ext or '(none)'}"
-
-
-# --- deterministic contact extraction ----------------------------------------
-# Ported unchanged from _app/extract.py -- pure regex/string logic, no
-# filesystem dependency.
-
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
-
-# Requires a real 10-digit US-style number (optional leading +1) so we don't
-# false-positive on job IDs, zip+4 codes, or dates.
-_PHONE_RE = re.compile(
-    r"(?<!\d)(?:\+?1[\s.\-]?)?\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}(?!\d)"
-)
-
-_URL_RE = re.compile(r"\bhttps?://[^\s<>\"')\]]+|\bwww\.[^\s<>\"')\]]+", re.I)
-
-_TRAILING_PUNCT = ".,;:)]}\"'"
-
-
-def _dedupe_keep_order(items: list[str]) -> list[str]:
-    seen = set()
-    out = []
-    for item in items:
-        key = item.lower()
-        if key not in seen:
-            seen.add(key)
-            out.append(item)
-    return out
-
-
-def extract_emails(text: str) -> list[str]:
-    found = [m.rstrip(_TRAILING_PUNCT) for m in _EMAIL_RE.findall(text)]
-    return _dedupe_keep_order(found)
-
-
-def extract_phones(text: str) -> list[str]:
-    found = [m.strip() for m in _PHONE_RE.findall(text)]
-    # Dedupe on digits-only so "(303) 555-1234" and "303-555-1234" collapse
-    # to one entry even though the surface text differs.
-    seen_digits = set()
-    out = []
-    for raw in found:
-        digits = re.sub(r"\D", "", raw)
-        if digits in seen_digits:
-            continue
-        seen_digits.add(digits)
-        out.append(raw)
-    return out
-
-
-def extract_urls(text: str) -> list[str]:
-    found = [m.rstrip(_TRAILING_PUNCT) for m in _URL_RE.findall(text)]
-    return _dedupe_keep_order(found)
-
-
-def extract_contacts(text: str) -> dict:
-    return {
-        "emails": extract_emails(text),
-        "phones": extract_phones(text),
-        "urls": extract_urls(text),
-    }
-
-
-# --- end-to-end extraction (uncached) ----------------------------------------
+    if ext not in SUPPORTED_TEXT_EXTENSIONS:
+        return "", False, f"Unsupported file type for extraction: {ext or '(none)'}"
+    try:
+        with document.file.open("rb") as stream:
+            return extract_stream(stream, document.ext)
+    except OSError as error:
+        return "", False, str(error)
 
 
 def extract_document(document: Document) -> dict:
-    """Extraction result for one Document, freshly computed (no
-    cache). Always returns a well-formed dict, even on failure -- see
-    module docstring on why "not detected" beats an exception."""
-    text, ok, error = extract_text_from_document(document)
-    contacts = extract_contacts(text) if ok else {"emails": [], "phones": [], "urls": []}
-    role_sections = (
-        role_extract.extract_role_sections(text) if ok else role_extract.empty_role_sections()
-    )
-    date_evidence = date_extract.extract_date_evidence(text if ok else "")
-    detected_date_applied = date_evidence["date"]
-    return {
-        "extraction_ok": ok,
-        "error": error,
-        "text_length": len(text),
-        **contacts,
-        "detected_date_applied": detected_date_applied,
-        "date_evidence": date_evidence,
-        **role_sections,
-    }
+    """Keep the public storage-reading wrapper and the existing pure result shape."""
+    return extraction_facts(*extract_text_from_document(document))
 
 
 # --- cached extraction (DocumentExtraction, keyed by content_hash) ----------

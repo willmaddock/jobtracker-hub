@@ -173,3 +173,30 @@ class GetOrExtractCachingTests(DocumentExtractionTestCase):
         self.assertEqual(
             DocumentExtraction.objects.filter(workspace=self.workspace).count(), 0
         )
+
+
+class BoundedUploadExtractionTests(DocumentExtractionTestCase):
+    def test_bounded_child_preserves_existing_text_and_unsupported_results(self):
+        from documents.content_extract import bounded_extract
+        for name, raw, ext in [('posting.txt', _JOB_POSTING_TXT.encode(), '.txt'),
+                               ('confirmation.txt', _CONFIRMATION_TXT.encode(), '.txt'),
+                               ('unsupported.docx', b'fixture', '.docx')]:
+            with self.subTest(name=name):
+                doc = self._make_document(name, raw, name, ext=ext)
+                self.assertEqual(bounded_extract(raw, ext), extract_document(doc))
+
+    def test_prepared_only_derivation_has_no_storage_fallback(self):
+        from applications.derivation import _derive_locked
+        from unittest.mock import patch
+        doc = self._make_document('resume.txt', b'fixture', 'missing-prepared')
+        with patch('applications.derivation.get_or_extract', side_effect=AssertionError('forbidden storage fallback')):
+            with self.assertRaises(KeyError):
+                _derive_locked(doc.application, prepared={})
+
+    def test_unsupported_retained_file_never_requires_storage_read(self):
+        from unittest.mock import patch
+        document = self._make_document('retained.docx', b'fixture', 'unsupported', ext='.docx')
+        with patch.object(type(document.file), 'open', side_effect=AssertionError('unsupported storage read')):
+            result = extract_document(document)
+        self.assertFalse(result['extraction_ok'])
+        self.assertEqual(result['error'], 'Unsupported file type for extraction: .docx')

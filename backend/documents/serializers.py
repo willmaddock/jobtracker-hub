@@ -57,7 +57,7 @@ class DocumentSerializer(serializers.ModelSerializer):
 
 
 class DocumentUploadSerializer(serializers.Serializer):
-    """POST /api/applications/{id}/documents body -- one or more
+    """Keyed workspace-scoped upload body -- one or more
     files. doc_type is always auto-classified from the filename here
     (classify_doc_type, ported unchanged in documents/services.py);
     a wrong guess is fixed afterwards via the override endpoint, same

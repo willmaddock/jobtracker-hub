@@ -27,3 +27,14 @@ for kind in ['documents', 'categories']:
             f"workspaces/<int:workspace_id>/{kind}/<int:pk>/{transition}/",
             LifecycleView.as_view(), {"kind": kind, "transition": transition},
             name=f"{kind[:-1] if kind != 'categories' else 'category'}-{transition}"))
+
+# Durable metadata-only ordinary Django upload operations.
+from .upload_views import UploadView, UploadOperationView  # noqa: E402
+urlpatterns += [
+    path(prefix + "applications/<int:application_id>/uploads/", UploadView.as_view(), name="document-upload"),
+    path(prefix + "operations/uploads/", UploadOperationView.as_view(), name="upload-operations"),
+    path(prefix + "operations/uploads/<uuid:batch_id>/", UploadOperationView.as_view(), name="upload-operation"),
+]
+for transition in ('retry', 'cancel'):
+    urlpatterns.append(path(prefix + f"operations/uploads/<uuid:batch_id>/{transition}/",
+        UploadOperationView.as_view(), {'transition': transition}, name=f"upload-{transition}"))

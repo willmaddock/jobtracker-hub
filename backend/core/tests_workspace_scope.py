@@ -173,11 +173,11 @@ class WorkspaceScopeTests(APITestCase):
         with tempfile.TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
             for app in self.apps[1:]:
                 response = self.client.post(self.url(f"applications/{app.pk}/documents/"),
-                    {"files": [SimpleUploadedFile("resume.txt", b"text")]}, format="multipart")
+                    {"files": [SimpleUploadedFile("resume.txt", b"text")]}, format="multipart", HTTP_IDEMPOTENCY_KEY="workspace-upload-fixture")
                 self.assertEqual(response.status_code, 404)
             self.assertFalse(Document.objects.exists())
             response = self.client.post(self.url(f"applications/{self.apps[0].pk}/documents/"),
-                {"files": [SimpleUploadedFile("resume.txt", b"text")]}, format="multipart")
+                {"files": [SimpleUploadedFile("resume.txt", b"text")]}, format="multipart", HTTP_IDEMPOTENCY_KEY="workspace-upload-fixture")
             self.assertEqual(response.status_code, 201)
             document = Document.objects.get()
             self.assertEqual((document.workspace_id, document.application_id), (self.a.pk, self.apps[0].pk))

@@ -2,8 +2,7 @@
 from __future__ import annotations
 
 from django.db import transaction
-from django.utils import timezone
-from rest_framework import mixins, status, viewsets
+from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
@@ -31,18 +30,19 @@ from email_sync.models import AccountMatch
 # slice2 recommendation) needs these -- documents/views.py imports
 # Application the same direction, so this is a one-way dependency,
 # not a cycle.
-from documents.models import Document, DocumentExtraction
-from documents.serializers import DocumentSerializer, DocumentUploadSerializer
+from documents.models import DocumentExtraction
+from documents.serializers import DocumentSerializer
 from applications.creation import CreationContentionMixin
 from core.workspace_scope import WorkspaceScopedMixin, scoped_duplicate_counts
 
-from documents.services import classify_doc_type, sha256_of
 from core.lifecycle import LifecycleContentionMixin, require_live, workspace_mutation
+
+from documents.upload_views import UploadExceptionMixin
 
 _VALID_STATUSES = [choice[0] for choice in Application.STATUS_CHOICES]
 
 
-class ApplicationViewSet(CreationContentionMixin, LifecycleContentionMixin, WorkspaceScopedMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+class ApplicationViewSet(UploadExceptionMixin, CreationContentionMixin, LifecycleContentionMixin, WorkspaceScopedMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     def get_queryset(self):
         queryset = Application.objects.filter(workspace=self.get_workspace())
         if self.action == "list" and self.request.query_params.get("show_trashed", "").lower() not in {"true", "1"}:
@@ -63,22 +63,11 @@ class ApplicationViewSet(CreationContentionMixin, LifecycleContentionMixin, Work
         return request_creation(request, self.get_workspace(), self.get_serializer(data=request.data))
 
     @action(detail=True, methods=["get", "post"])
-    @workspace_mutation
     def documents(self, request, pk=None, **kwargs):
-        """GET lists this application's documents; POST uploads one
-        or more new ones. Same URL for both, matching the original's
-        single `/api/applications/{item_id}/documents` route for
-        list+upload.
+        """GET is read-only; keyed POST delegates to the shared durable upload service.
 
-        Upload writes straight to S3-compatible storage (Phase 4)
-        instead of the original's Applications/<Company>/<Role>/
-        folder on disk -- classify_doc_type still runs against the
-        filename the same way build_index.py's indexer did, so a new
-        upload is classified immediately instead of waiting for a
-        rebuild. content_hash is real SHA-256 of the uploaded bytes
-        (documents/services.py's sha256_of), used only for the
-        informational duplicate_count badge -- uploads are never
-        deduped or rejected on a hash match, same as the original.
+        The service owns short workspace transactions, keeping storage/parsing
+        outside the lifecycle gate. Gateway/FastAPI uploads are unchanged.
         """
         application = self.get_object()
         if request.method == "GET":
@@ -96,36 +85,8 @@ class ApplicationViewSet(CreationContentionMixin, LifecycleContentionMixin, Work
             )
             return Response(serializer.data)
 
-        application = Application.objects.select_for_update().get(pk=application.pk, workspace=self.get_workspace())
-        require_live(application)
-        serializer = DocumentUploadSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        created = []
-        for uploaded_file in serializer.validated_data["files"]:
-            content_hash = sha256_of(uploaded_file)
-            ext = (
-                "." + uploaded_file.name.rsplit(".", 1)[-1].lower()
-                if "." in uploaded_file.name else ""
-            )
-            document = Document.objects.create(
-                workspace=application.workspace,
-                application=application,
-                file=uploaded_file,
-                filename=uploaded_file.name,
-                doc_type=classify_doc_type(uploaded_file.name),
-                ext=ext,
-                content_hash=content_hash,
-                size=uploaded_file.size,
-                original_upload_at=timezone.now(),
-            )
-            created.append(document)
-
-        derive_application(actor=request.user, workspace=self.get_workspace(), application_id=application.pk)
-        counts = scoped_duplicate_counts(
-            application.workspace, [d.content_hash for d in created]
-        )
-        serializer = DocumentSerializer(created, many=True, context={"duplicate_counts": counts})
-        return Response({"ok": True, "documents": serializer.data}, status=status.HTTP_201_CREATED)
+        from documents.upload_views import accept_request
+        return accept_request(request, self.get_workspace(), application.pk, legacy=True)
 
     @action(detail=True, methods=["get"])
     def dossier(self, request, pk=None, **kwargs):

@@ -56,6 +56,7 @@ INSTALLED_APPS = [
 AUTH_USER_MODEL = 'accounts.User'
 
 MIDDLEWARE = [
+    'documents.upload_limits.UploadLimitMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'gateway.middleware.GatewaySessionLockMiddleware',
     'gateway.middleware.GatewaySessionMiddleware',
@@ -374,3 +375,12 @@ JTH_IDLE_MINUTES = int(os.environ.get("JTH_IDLE_MINUTES", "30"))
 JTH_MAX_UPLOAD_MB = int(os.environ.get("JTH_MAX_UPLOAD_MB", "512"))
 # Single-machine use only: lets superusers link a folder on THIS computer in place (no upload).
 JTH_ALLOW_LOCAL_LINK = _env_flag("JTH_ALLOW_LOCAL_LINK")
+
+# Poll durable upload state; no per-operation broker dispatch can be lost.
+CELERY_BEAT_SCHEDULE['reconcile-document-uploads'] = {
+    'task': 'documents.tasks.reconcile_document_uploads', 'schedule': 60.0,
+}
+
+# Product S3 uploads remain unavailable until dedicated-provider conditional
+# operations, privacy and retention acceptance is explicitly recorded.
+DOCUMENT_UPLOAD_S3_QUALIFIED = False
