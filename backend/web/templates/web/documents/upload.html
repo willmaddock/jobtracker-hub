@@ -1,0 +1,42 @@
+{% extends 'web/base.html' %}{% load static gateway_forms %}
+{% block title %}Upload documents · JobTracker Hub{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{% static 'web/upload.css' %}">
+<div class="document-page upload-page">
+  <a class="detail-back" href="{{ library_href }}">← Document Library</a>
+  {% if upload_chooser %}
+  <header><p class="eyebrow">{{ workspace.name }}</p><h1>Upload documents</h1><p class="sub">Choose the record these documents belong to.</p></header>
+  <form method="get" action="{{ choose_href }}" class="card creation-form upload-chooser">
+    <label class="document-check"><input type="checkbox" name="archived" value="1"{% if query_state.archived %} checked{% endif %}> Include archived records</label>
+    <label class="document-check"><input type="checkbox" name="personal" value="1"{% if query_state.personal %} checked{% endif %}> Include Personal content</label>
+    <button class="btn" type="submit" formnovalidate>Update choices</button>
+    {% if choices %}<label for="upload-application">Application or record</label><select id="upload-application" name="application_id" required><option value="">Choose a record…</option>{% for choice in choices %}<option value="{{ choice.id }}">{{ choice.label }} · {{ choice.section }}{% if choice.archived %} · Archived{% endif %}</option>{% endfor %}</select><button class="btn pri" type="submit">Continue to upload</button>{% else %}<p>No live records to choose in these included sections. Create an application or update the inclusion choices.</p>{% endif %}
+  </form>
+  {% elif upload_application %}
+  <header><p class="eyebrow">{{ workspace.name }}</p><h1>Upload documents</h1><p class="upload-target">{{ upload_application.company|default:'Company not provided' }}{% if upload_application.role_label %} — {{ upload_application.role_label }}{% endif %}</p><p class="sub">{{ upload_application.get_section_display }} · Record {{ upload_application.pk }}</p></header>
+  <form id="document-upload-form" class="card creation-form" method="post" enctype="multipart/form-data" action="{% url 'document-upload' workspace.pk upload_application.pk %}" novalidate aria-describedby="upload-policy upload-atomic upload-lifetime">
+    {% csrf_token %}{% gateway_context %}
+    <h2>Select documents</h2>
+    <p id="upload-policy" class="sub">Up to 20 files · 16 MiB per file · 64 MiB total file payload. PDF, UTF-8 text (.txt, .md, .markdown, .tex), or macro-free DOCX. The server validates actual content and the 70 MiB request limit.</p>
+    <div id="upload-dropzone" class="upload-dropzone"><label for="upload-files">Choose files</label><input id="upload-files" type="file" name="files" multiple accept=".pdf,.txt,.md,.markdown,.tex,.docx" aria-describedby="upload-policy upload-selection-error" disabled><p class="sub">Or drop files here. The file picker works with a keyboard.</p></div>
+    <div id="upload-selection-error" class="creation-field-errors" role="alert"></div>
+    <ul id="upload-selection" class="upload-file-list" aria-label="Selected files"></ul>
+    <p id="upload-atomic" class="sub">The entire batch must publish successfully before any new document becomes available. Transfer completion alone is not publication.</p>
+    <div class="creation-actions"><button id="upload-submit" class="btn pri" type="submit" disabled>Upload selected files</button><button id="upload-abort" class="btn" type="button" hidden>Stop browser transfer</button></div>
+    <noscript><p>Uploading requires JavaScript and the existing authenticated API transport. Your document information remains available below.</p></noscript>
+  </form>
+  <section class="card stack" aria-labelledby="upload-status-title"><h2 id="upload-status-title">Upload status</h2>
+    <p id="upload-status" role="status" aria-live="polite" tabindex="-1">Checking current access…</p>
+    <label id="upload-progress-label" for="upload-progress">No transfer in progress</label><progress id="upload-progress" max="100" hidden></progress>
+    <p id="upload-lifetime" class="sub">Files and the request key stay in this page's memory only. Hiding or leaving the page closes its controls; a sent request may still complete. Reload loses the file selection. Recent activity can recover saved status, not missing file bytes.</p>
+    <div class="creation-actions"><button id="upload-check" class="btn" type="button" disabled>Check saved status</button><button id="upload-retry" class="btn" type="button" hidden>Retry server processing</button><button id="upload-cancel" class="btn" type="button" hidden>Cancel server batch</button><button id="upload-resend" class="btn" type="button" hidden>Resend original files</button><button id="upload-new" class="btn" type="button" hidden>Choose a new batch</button></div>
+    <ul id="upload-results" aria-label="Confirmed upload results"></ul>
+    <a class="btn" id="upload-review" href="{{ review_href }}">Review updated record</a>
+  </section>
+  <section class="card stack"><h2>Recent upload activity</h2><p class="sub">Saved batches for this record only. Selecting a batch reads its status; it does not retry it.</p><ul id="upload-recent" class="upload-file-list" aria-label="Recent upload batches"></ul><button class="btn" id="upload-reload-recent" type="button">Refresh recent activity</button></section>
+  <section class="card stack" aria-labelledby="upload-documents-title"><h2 id="upload-documents-title">Published documents</h2><p id="upload-application-status">Status: {{ upload_summary.effective_status|capfirst }} · Date applied: {{ upload_summary.date_applied|date:'Y-m-d'|default:'Unknown' }}</p><ul id="upload-current-documents">{% for document in upload_documents %}<li data-document-id="{{ document.id }}"><a href="{{ document.detail_href }}">{{ document.filename }}</a> · {{ document.type_label }} · {{ document.size|filesizeformat }}</li>{% empty %}<li>No live documents in this record.</li>{% endfor %}</ul><p class="sub">Metadata only. Downloads and previews are not provided here.</p></section>
+  {{ upload_config|json_script:'document-upload-config' }}
+  <script src="/workspace-context.js" defer></script><script src="/api-client.js" defer></script><script src="{% static 'web/upload.js' %}" defer></script>
+  {% else %}<section class="card"><h1>Upload unavailable</h1><p>This record could not be found in this workspace or is no longer available.</p></section>{% endif %}
+</div>
+{% endblock %}

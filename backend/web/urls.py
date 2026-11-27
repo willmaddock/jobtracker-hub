@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import account_views, application_create_views, application_edit_views, application_views, attention_views, browse_views, category_views, company_views, document_mutation_views, document_views, views, workspace_views
+from . import account_views, application_create_views, application_edit_views, application_views, attention_views, browse_views, category_views, company_views, document_mutation_views, document_views, upload_views, views, workspace_views
 
 app_name = "web"
 
@@ -25,6 +25,8 @@ urlpatterns = [
     path("w/<int:workspace_id>/applications/<int:application_id>/category/", category_views.membership, name="application-category"),
     path("w/<int:workspace_id>/records/<int:application_id>/category/", category_views.membership, name="record-category"),
     path("w/<int:workspace_id>/documents/", document_views.library, name="documents"),
+    path("w/<int:workspace_id>/documents/upload/", upload_views.choose, name="document-upload-choose"),
+    path("w/<int:workspace_id>/applications/<int:application_id>/documents/upload/", upload_views.upload, name="document-upload"),
     path("w/<int:workspace_id>/documents/<int:document_id>/", document_views.detail, name="document-detail"),
     path("w/<int:workspace_id>/documents/<int:document_id>/rename/", document_mutation_views.rename, name="document-rename"),
     path("w/<int:workspace_id>/documents/<int:document_id>/classification/", document_mutation_views.classification, name="document-classification"),

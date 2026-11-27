@@ -17,6 +17,11 @@
     <a class="btn application-category-link" href="{% url 'web:application-category' workspace.pk application.id %}{% pipeline_query selected=application.id %}">Organize category</a>
     {% if application.archived and not query_state.archived %}<a class="btn application-company-link" href="{% url 'web:companies' workspace.pk %}">Browse companies</a>{% else %}<a class="btn application-company-link" href="{% url 'web:company-detail' workspace.pk application.id %}{% if query_state.archived or query_state.personal %}?{% endif %}{% if query_state.archived %}archived=1{% if query_state.personal %}&amp;{% endif %}{% endif %}{% if query_state.personal %}personal=1{% endif %}">View company group</a>{% endif %}
     {% include 'web/includes/application_summary.html' %}
+    <section class="card stack" aria-labelledby="application-documents-title"><h2 id="application-documents-title">Documents</h2>
+      {% if upload_href %}<p><a class="btn pri application-upload-link" href="{{ upload_href }}">Upload documents</a></p>{% endif %}
+      {% if application_documents %}<ul>{% for document in application_documents %}<li><a href="{{ document.detail_href }}">{{ document.filename }}</a> · {{ document.type_label }} · {{ document.size|filesizeformat }}</li>{% endfor %}</ul>{% else %}<p class="sub">No live documents in this application.</p>{% endif %}
+      <p class="sub">Document information only. File download and preview are not available here.</p>
+    </section>
   {% else %}
     <section class="card stack" aria-labelledby="unavailable-title">
       <h1 id="unavailable-title">Application unavailable</h1>

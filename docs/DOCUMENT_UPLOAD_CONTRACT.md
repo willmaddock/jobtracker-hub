@@ -239,3 +239,68 @@ Existing data that was already derived incorrectly before this correction is not
 rewritten. Any persisted-data remediation requires separate authorization. F1 test
 success is readiness for independent UI-10C-R2 re-verification, not independent
 acceptance, Git authorization, A2 approval or production/security acceptance.
+
+## UI-10D native upload interface (development implementation)
+
+The native Document Library links to a workspace-scoped parent chooser; known
+owned live Application Detail pages link directly to their upload page. Discovery
+honors explicit Archive and Personal inclusion. Those filters are presentation,
+not authorization: known owned archived/Personal records remain eligible under
+the same shared upload service. Gateway upload behavior is unchanged.
+
+`web.upload_views` adds safe-method-only native pages and a metadata-only JSON
+projection on the nested upload page (`Accept: application/json`). The projection
+uses existing ownership-filtered document and application read services, never
+DocumentSerializer, file access, extraction, or derivation-on-read. All mutations
+remain on the committed native upload/status/retry/cancel APIs. No migration or
+new storage operation is introduced. After confirmed publication the projection
+refreshes document identities and effective application status/date; equal bytes
+do not merge Document records. Links lead only to metadata detail, not delivery.
+
+`web/upload.js` uses the centralized API transport and workspace generation
+context with an XHR adapter for request identity and measured transfer progress.
+It keeps files and one random request key only in page memory. Repeated presses
+cannot dispatch another mutation while one is pending. An unknown outcome uses
+read-only by-key reconciliation; it never silently creates another key. Retry
+and cancellation require current server actions and revision. A stale or lost
+transition response triggers a status read, not an automatic repeated mutation.
+Receiving-phase resend requires explicit retry admission plus the original
+in-memory files and identity. After reload recent activity recovers status, not
+file bytes or keys; an incomplete batch may need cancellation before deliberately
+starting another upload. The UI never persists document bytes or upload metadata
+in browser storage. Removing a selected file, stopping a browser request, asking
+for durable cancellation, and confirmed cancellation are separate operations.
+
+Native acceptance remains asynchronous: HTTP 202 and completion of the measured
+multipart transfer are not publication. Status reads never advance processing.
+The existing recovery worker must run for production-like processing; no product
+Celery/Beat operational acceptance is implied by the disposable browser fixture's
+explicit calls to the shared processor. Processing has no fabricated percentage.
+Polling stops on held/terminal/retired states or after twelve reads, with a manual
+read-only refresh available. Hiding/leaving the page, session retirement signals,
+identity changes, or changed navigation close the controls and reject late
+callbacks. A request already dispatched may still complete on the server.
+
+Client format/size checks are immediate feedback only; authoritative bounded
+content validation, MFA, CSRF, ownership, lifecycle locking, atomic publication,
+fencing, retry admission and cleanup remain server responsibilities. No downloads,
+previews, signed links, production S3 enablement, or unresolved security acceptance
+are included. SEC-HIST-01B remains INCONCLUSIVE; A1 effective; A2 PENDING.
+
+### UI-10D-F1 filename and focus corrections
+
+Selection and upload-entry receipt length checks use Unicode code points, matching
+Python `len(str)` in the committed filename validator. They do not count UTF-16
+units, grapheme clusters or encoded bytes, and do not normalize or truncate names.
+The existing 255-code-point boundary and other receipt-structure checks remain.
+Old entry-name redaction by the retention service remains readable. Independently
+bounded HTTP parsing still applies: a browser multipart header can exceed Django's
+header-byte bound even when its filename has at most 255 code points. That request
+is rejected before upload allocation; the frontend does not bypass that limit.
+
+When a focused upload action becomes disabled, hidden or detached during a render,
+focus moves to the existing visible status region. This also covers retry and
+rebuilt saved-status controls sharing the cancellation defect. Unrelated focus is
+left alone, subsequent polling does not pull focus back, and retired/hidden or
+navigated interfaces never receive a focus repair. No authentication, recovery,
+storage, request-identity or publication semantics change.

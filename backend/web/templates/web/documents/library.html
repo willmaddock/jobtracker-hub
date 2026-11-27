@@ -3,6 +3,7 @@
 {% block content %}
 <div class="document-page">
   <header><p class="eyebrow">{{ workspace.name }}</p><h1>Document Library</h1><p class="sub" id="document-scope">Document information in this workspace. Trashed documents and documents in trashed applications are excluded. Personal content is included only when selected.</p></header>
+  {% if upload_href %}<p><a class="btn pri document-upload-link" href="{{ upload_href }}">Upload documents</a></p>{% endif %}
   <form method="get" class="card document-filters" role="search" aria-label="Document filters" aria-describedby="document-scope">
     <div><label for="document-search">Search names and associated records</label><input type="search" id="document-search" name="q" value="{{ query_state.q }}"></div>
     <div><label for="document-type">Document type</label><select id="document-type" name="doc_type"><option value="">All document types</option>{% for key,label in document_types %}<option value="{{ key }}"{% if query_state.doc_type == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>

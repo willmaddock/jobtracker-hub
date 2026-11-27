@@ -1,5 +1,6 @@
 """Read-only application presentation using the existing Pipeline projection."""
 from django.contrib.auth.decorators import login_required
+from django.conf import settings
 from django.http import Http404
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
@@ -11,6 +12,8 @@ from core.services import load_applications
 
 from .query_state import PipelineQuery
 from .views import _activity_labels, _owned_workspace, _shell
+from .document_query import DocumentQuery
+from .document_views import _documents, _metadata
 
 
 @login_required
@@ -54,4 +57,10 @@ def detail(request, workspace_id, application_id):
         list_href=pipeline + state.for_pipeline().url(view="list"),
         kanban_href=pipeline + state.for_pipeline().url(view="kanban"),
     )
+    if application:
+        document_state = DocumentQuery(archived=True)
+        context['application_documents'] = [_metadata(doc, workspace, document_state) for doc in
+            _documents(workspace, document_state).filter(application_id=application['id'])]
+        if not settings.JTH_GATEWAY:
+            context['upload_href'] = reverse('web:document-upload', args=[workspace.pk, application['id']]) + state.url() + '&return_to=application'
     return render(request, "web/applications/detail.html", context, status=200 if application else 404)

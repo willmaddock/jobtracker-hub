@@ -1,5 +1,6 @@
 """Read-only Document metadata. No FileField, storage or delivery serialization."""
 import unicodedata
+from django.conf import settings
 
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import render
@@ -89,6 +90,7 @@ def library(request, workspace_id):
             and (not term or term in row['filename'].casefold() or term in row['application_label'].casefold())]
     context = _context(request, workspace, state)
     context.update(documents=rows, document_types=Document.DOC_TYPE_CHOICES,
+        upload_href=(reverse('web:document-upload-choose', args=[workspace.pk]) + state.url()) if not settings.JTH_GATEWAY else None,
         empty_state='filters' if visible else 'archived' if eligible else 'workspace',
         clear_href=reverse('web:documents', args=[workspace.pk]),
         include_archived_href=reverse('web:documents', args=[workspace.pk]) + state.url(archived=True))
