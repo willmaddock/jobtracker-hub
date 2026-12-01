@@ -1,0 +1,22 @@
+html { --jth-disclosure-css: ready; --jth-ordinary-history-css: ready; }
+#ordinary-private-status { position: fixed; inset: 0; box-sizing: border-box; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; padding: clamp(24px, 6vw, 72px); overflow: auto; background: #111827; color: #fff; z-index: 2147483647; isolation: isolate; contain: paint; }
+#ordinary-private-status a { color: #bfdbfe; text-decoration: underline; }
+#ordinary-private-status::backdrop { background: #111827; }
+html[data-ordinary-private-history]:not([data-ordinary-private-history="live"]) body > :not(#ordinary-private-status) { display: none !important; }
+html[data-ordinary-private-history="live"] #ordinary-private-status { display: none !important; }
+body { margin: 0; padding: clamp(1rem, 4vw, 3rem); }
+#disclosure { margin: auto; width: 100%; max-width: 42rem; box-sizing: border-box; }
+#disclosure fieldset { min-width: 0; border: 0; padding: 0; }
+#disclosure button { display: block; margin: .75rem 0; max-width: 100%; white-space: normal; }
+#disclosure input:not([type="checkbox"]) { display: block; width: 100%; box-sizing: border-box; }
+#disclosure-material code { overflow-wrap: anywhere; user-select: all; }
+#disclosure-material svg { max-width: 100%; height: auto; background: white; }
+#disclosure-codes { font-family: monospace; overflow-wrap: anywhere; }
+#disclosure :focus-visible { outline: 3px solid var(--accent, #2563eb); outline-offset: 3px; }
+#disclosure-controls { display: none; }
+html[data-disclosure-ready="true"] #disclosure-controls { display: block; }
+#disclosure [hidden] { display: none !important; }
+html[data-disclosure-state="checking"] #disclosure-controls,
+html[data-disclosure-state="retired"] #disclosure-controls { display: none !important; }
+html[data-disclosure-state="checking"] body > :not(#disclosure),
+html[data-disclosure-state="retired"] body > :not(#disclosure) { display: none !important; }

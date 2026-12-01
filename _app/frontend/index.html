@@ -8510,7 +8510,23 @@ function SecurityPanel({client, onClose, onAuthFailure}) {
   </section>;
 }
 
+function openOrdinaryDisclosure() {
+  if (window.JTH_DJANGO !== true || window.JTH_GATEWAY === true || window.JTH_GATEWAY_LOGIN === true || window.jthGatewaySession) return;
+  const destination = new URL('/auth/disclosure/', location.origin);
+  const handoff = document.getElementById('compatibility-return')?.getAttribute('href');
+  if (handoff) {
+    const continuation = new URL(handoff, location.origin);
+    if (continuation.origin === location.origin && continuation.pathname === '/auth/continue/' && !continuation.hash)
+      destination.search = continuation.search;
+  }
+  window.jthOrdinaryPrivacy?.invalidate();
+  location.assign(destination.pathname + destination.search);
+}
+
 function AuthenticatorSettings({client, onAuthFailure, enrolled, onEnrolled}) {
+  const ordinaryDisclosure = window.JTH_DJANGO === true && window.JTH_GATEWAY !== true && window.JTH_GATEWAY_LOGIN !== true && !window.jthGatewaySession;
+  const privacy = window.JTH_DJANGO === true && window.JTH_GATEWAY !== true ? window.jthOrdinaryPrivacy : null;
+  const [confirming, setConfirming] = useState(false);
   const [setup, setSetup] = useState(null);       // {secret, uri, qr} while an enrolment is in progress
   const [code, setCode] = useState("");
   const [recovery, setRecovery] = useState([]);    // shown once, right after confirming
@@ -8518,26 +8534,41 @@ function AuthenticatorSettings({client, onAuthFailure, enrolled, onEnrolled}) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   async function begin() {
+    if (ordinaryDisclosure) { openOrdinaryDisclosure(); return; }
     setBusy(true); setMessage("");
     try {
-      const r = await client.request("/api/auth/mfa/enroll/begin", {method:"POST"});
-      setSetup({secret: r.secret, uri: r.otpauth_uri, qr: r.qr_svg || ""}); setCode("");
+      if (privacy && !await privacy.validate()) return;
+      const issued = await client.request("/api/auth/mfa/enroll/begin", {method:"POST", withEnrollmentDisclosure:!!privacy});
+      const r = privacy ? issued.data : issued;
+      if (privacy && !await privacy.enrollment(issued.enrollmentDisclosure)) return;
+      setSetup({secret: r.secret, uri: r.otpauth_uri, qr: r.qr_svg || "", binding:privacy ? issued.enrollmentDisclosure : null}); setCode("");
     } catch (e) {
       if (e && e.code === "mfa_already_enrolled") onEnrolled(); else onAuthFailure(e);
     } finally { setBusy(false); }
   }
   async function confirm(event) {
-    event.preventDefault(); setBusy(true); setMessage("");
+    event.preventDefault(); setBusy(true); setMessage(""); setConfirming(!!privacy);
     try {
+      if (privacy && !await privacy.confirming()) return;
       const done = await client.request("/api/auth/mfa/enroll/confirm", {method:"POST", body:{code}});
+      setSetup(null);
+      if (privacy && !await privacy.recovery()) return;
       setRecovery(done.recovery_codes || []); setSaved(false); setSetup(null); setCode("");
     } catch (e) {
+      if (privacy && !await privacy.enrollment(setup?.binding)) return;
       if (e && e.code === "mfa_invalid_code") setMessage("That code is not valid. Wait for the next code in your app and try again.");
       else if (e && e.code === "mfa_not_started") { setSetup(null); setMessage("That setup expired. Start again."); }
       else if (e && e.code === "mfa_already_enrolled") onEnrolled();
       else onAuthFailure(e);
-    } finally { setBusy(false); }
+    } finally { setConfirming(false); setBusy(false); }
   }
+  if (ordinaryDisclosure) return <section aria-label="Authenticator app">
+    <h3>Authenticator app</h3>
+    {enrolled === null ? <p role="status">Loading…</p> : enrolled ? <p>Two-step verification is on. Use your configured authenticator or another supported factor.</p> : <>
+      <p>Setup keys and new recovery codes are displayed in a separate temporary setup page.</p>
+      <button className="btn" type="button" onClick={begin}>Set up authenticator app</button>
+    </>}
+  </section>;
   if (recovery.length) return <section aria-label="Recovery codes">
     <h3>Save your recovery codes</h3>
     <p>Each code works once if you lose your authenticator. They are shown only now. Store them somewhere safe, such as a password manager.</p>
@@ -8553,14 +8584,14 @@ function AuthenticatorSettings({client, onAuthFailure, enrolled, onEnrolled}) {
     : enrolled ? <p>Two-step verification is on. Recovery codes and your authenticator app always work as a backup.</p>
     : setup ? <form onSubmit={confirm}>
         <p>Add this account to an authenticator app (Google Authenticator, 1Password, Apple Passwords or similar), then enter the 6-digit code it shows.</p>
-        {setup.qr && <><p>On another device, scan this:</p>
+        {!confirming && <>{setup.qr && <><p>On another device, scan this:</p>
           <img alt="Setup QR code" width="200" height="200" style={{background:"#fff",borderRadius:8}} src={"data:image/svg+xml;utf8," + encodeURIComponent(setup.qr)} /></>}
         <p>On this device: <a href={setup.uri}>Open in authenticator app</a></p>
         <p>Or enter this setup key manually:</p>
-        <p><code style={{wordBreak:"break-all",userSelect:"all"}}>{setup.secret.replace(/(.{4})/g, "$1 ").trim()}</code></p>
+        <p><code style={{wordBreak:"break-all",userSelect:"all"}}>{setup.secret.replace(/(.{4})/g, "$1 ").trim()}</code></p></>}
         <label>6-digit code<input className="workspace-rename-input" style={{display:"block",width:"100%"}} autoComplete="one-time-code" inputMode="numeric" autoFocus required maxLength={8} value={code} onChange={e=>setCode(e.target.value)} /></label>
         <button className="btn" disabled={busy || !code.trim()}>Confirm</button>
-        <button type="button" className="btn" disabled={busy} onClick={() => { setSetup(null); setCode(""); setMessage(""); }}>Cancel</button>
+        <button type="button" className="btn" disabled={busy} onClick={async () => { setSetup(null); setCode(""); setMessage(""); if(privacy) await privacy.application(); }}>Cancel</button>
       </form>
     : <>
         <p>Two-step verification is off. An authenticator app is the base for passkeys and emailed codes, so set it up first.</p>
@@ -8676,6 +8707,9 @@ function ProfileMenu({user, busy, theme, onSecurity, onSwitch, onSignOut}) {
   </div>;
 }
 function DjangoFoundation() {
+  const ordinaryDisclosure = window.JTH_DJANGO === true && window.JTH_GATEWAY !== true && window.JTH_GATEWAY_LOGIN !== true && !window.jthGatewaySession;
+  // Ordinary renderer owns this guard; gateway and desktop never install it.
+  const ordinaryPrivacy = window.JTH_DJANGO === true && window.JTH_GATEWAY !== true ? window.jthOrdinaryPrivacy : null;
   const theme = useTheme();
   const context = useMemo(() => JTHWorkspace.createContext(), []);
   const client = useMemo(() => JTHApi.createClient({context}), [context]);
@@ -8697,6 +8731,8 @@ function DjangoFoundation() {
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
+  const enrollmentBinding = useRef(null);
+  const [confirming, setConfirming] = useState(false);
   const [mfaSecret, setMfaSecret] = useState("");
   const [mfaUri, setMfaUri] = useState("");
   const [mfaQr, setMfaQr] = useState("");
@@ -8751,6 +8787,7 @@ function DjangoFoundation() {
     try { await client.readWorkspace(); setConnected(true); } catch (e) { report(e); }
   }
   async function establish(nextUser) {
+    if (ordinaryPrivacy && !ordinaryPrivacy.arm(nextUser.id)) return;
     const changedUser = identity.current !== null && identity.current !== nextUser.id;
     context.setActor(nextUser.id); identity.current = nextUser.id;
     sessionWasAuthenticated.current = true;
@@ -8763,13 +8800,19 @@ function DjangoFoundation() {
     catch (e) {
       if (e.code === "mfa_required") { setCode(""); setPasskeyAvailable(false); setEmailCodeAvailable(false); setEmailSentTo(""); setPhase("mfa"); return; }
       if (e.code === "mfa_enrollment_required") {
+        if (ordinaryDisclosure) { setPhase("disclosure"); return; }
+        if (ordinaryPrivacy && !await ordinaryPrivacy.validate()) return;
         setCode("");
-        const begun = await client.request("/api/auth/mfa/enroll/begin", {method:"POST"});
+        const issued = await client.request("/api/auth/mfa/enroll/begin", {method:"POST", withEnrollmentDisclosure:!!ordinaryPrivacy});
+        const begun = ordinaryPrivacy ? issued.data : issued;
+        if (ordinaryPrivacy && !await ordinaryPrivacy.enrollment(issued.enrollmentDisclosure)) return;
+        enrollmentBinding.current = ordinaryPrivacy ? issued.enrollmentDisclosure : null;
         setMfaSecret(begun.secret); setMfaUri(begun.otpauth_uri); setMfaQr(begun.qr_svg || ""); setPhase("enroll");
         return;
       }
       throw e;
     }
+    if (ordinaryPrivacy && (!ordinaryPrivacy.arm(nextUser.id, true) || !await ordinaryPrivacy.validate())) return;
     setWorkspaces(list); setPhase("ready");
     await selectRoute(list);
   }
@@ -8787,11 +8830,28 @@ function DjangoFoundation() {
   }, []);
   useEffect(() => {
     checkSession();
-    const focus = () => { if (!holdsMfaScreen()) checkSession(); };
-    const changed = () => { if (!holdsMfaScreen()) checkSession(); };
+    // Ordinary lifecycle checks are read-only and independent of holdsMfaScreen.
+    const focus = () => { if (!ordinaryPrivacy && !holdsMfaScreen()) checkSession(); };
+    const changed = async () => {
+      if (holdsMfaScreen()) return;
+      if (!ordinaryPrivacy) { checkSession(); return; }
+      if (ordinaryPrivacy.retired || phaseRef.current !== "ready") return;
+      // Refresh explicit route context without invoking enrollment-capable orchestration.
+      const actor = identity.current;
+      context.invalidate();
+      try {
+        const fresh = await client.request("/api/auth/me");
+        if (ordinaryPrivacy.retired) return;
+        if (fresh.id !== actor || !Array.isArray(fresh.workspaces)) { ordinaryPrivacy.invalidate(); return; }
+        setWorkspaces(fresh.workspaces);
+        await selectRoute(fresh.workspaces);
+      } catch (e) {
+        if (!["stale_response", "aborted"].includes(e.code)) ordinaryPrivacy.invalidate();
+      }
+    };
     if (!window.jthGatewaySession) window.addEventListener("focus", focus);
     window.addEventListener("hashchange", changed);
-    if (!window.jthGatewaySession && window.BroadcastChannel) {
+    if (!ordinaryPrivacy && !window.jthGatewaySession && window.BroadcastChannel) {
       channel.current = new BroadcastChannel("jth-session-change");
       channel.current.onmessage = () => { clearIdentity(); checkSession(); };
     }
@@ -8802,7 +8862,7 @@ function DjangoFoundation() {
     try {
       await client.bootstrap();
       const nextUser = await client.request("/api/auth/login", {method:"POST", body:{username,password}});
-      if (nextUser.mfa_required) { setCode(""); setPasskeyAvailable(!!nextUser.passkey_available && passkeysSupported()); setEmailCodeAvailable(!!nextUser.email_code_available); setEmailSentTo(""); setPhase("mfa"); return; } // password accepted, no session yet
+      if (nextUser.mfa_required) { if (ordinaryPrivacy && !ordinaryPrivacy.pending()) return; setCode(""); setPasskeyAvailable(!!nextUser.passkey_available && passkeysSupported()); setEmailCodeAvailable(!!nextUser.email_code_available); setEmailSentTo(""); setPhase("mfa"); return; } // password accepted, no session yet
       await client.bootstrap(); // Django rotates the CSRF secret on login.
       if (channel.current) channel.current.postMessage("changed");
       await establish(nextUser);
@@ -8824,7 +8884,7 @@ function DjangoFoundation() {
     event.preventDefault(); setBusy(true); setError("");
     try {
       const nextUser = await client.request("/api/auth/email/verify", {method:"POST", body:{email: emailAddr, code}});
-      if (nextUser.mfa_required) { setCode(""); setPasskeyAvailable(!!nextUser.passkey_available && passkeysSupported()); setEmailCodeAvailable(false); setEmailSentTo(""); setPhase("mfa"); return; } // mailbox accepted; the authenticator app is still required
+      if (nextUser.mfa_required) { if (ordinaryPrivacy && !ordinaryPrivacy.pending()) return; setCode(""); setPasskeyAvailable(!!nextUser.passkey_available && passkeysSupported()); setEmailCodeAvailable(false); setEmailSentTo(""); setPhase("mfa"); return; } // mailbox accepted; the authenticator app is still required
       await client.bootstrap(); // Django rotates the CSRF secret on login.
       if (channel.current) channel.current.postMessage("changed");
       setCode(""); await establish(nextUser);
@@ -8851,7 +8911,7 @@ function DjangoFoundation() {
     setBusy(true); setError("");
     try {
       const sent = await client.request("/api/auth/mfa/email/send", {method:"POST"});
-      setCode(""); setEmailSentTo(sent.sent_to);
+      setCode(""); setEmailSentTo(ordinaryPrivacy ? "sent" : sent.sent_to);
     } catch (e) {
       if (e && e.code === "mfa_session_expired") { setCode(""); setPhase("login"); setError("That sign-in expired. Sign in again."); }
       else if (e && ["mfa_locked", "email_code_wait", "email_code_send_failed", "email_codes_not_enabled", "email_codes_unavailable"].includes(e.code)) setError(e.message);
@@ -8876,16 +8936,21 @@ function DjangoFoundation() {
     } finally { setBusy(false); }
   }
   async function confirmEnrollment(event) {
-    event.preventDefault(); setBusy(true); setError("");
+    if (ordinaryDisclosure) { event.preventDefault(); openOrdinaryDisclosure(); return; }
+    event.preventDefault(); setBusy(true); setError(""); setConfirming(!!ordinaryPrivacy);
     try {
+      if (ordinaryPrivacy && !await ordinaryPrivacy.confirming()) return;
       const done = await client.request("/api/auth/mfa/enroll/confirm", {method:"POST", body:{code}});
+      setMfaSecret(""); setMfaUri(""); setMfaQr(""); enrollmentBinding.current=null;
       await client.bootstrap();
+      if (ordinaryPrivacy && !await ordinaryPrivacy.recovery()) return;
       setRecoveryCodes(done.recovery_codes); setSaved(false); setCode(""); setMfaSecret(""); setMfaUri(""); setMfaQr("");
       setPhase("recovery");
     } catch (e) {
+      if (ordinaryPrivacy && !await ordinaryPrivacy.enrollment(enrollmentBinding.current)) return;
       if (e.code === "mfa_invalid_code") setError("That code was not accepted. Check the code and try again.");
       else report(e);
-    } finally { setCode(""); setBusy(false); }
+    } finally { setCode(""); setConfirming(false); setBusy(false); }
   }
   async function finishEnrollment() {
     setBusy(true); setError("");
@@ -8910,6 +8975,7 @@ function DjangoFoundation() {
       history.replaceState(null, "", location.pathname + location.search);
       setPhase("login");
       if (channel.current) channel.current.postMessage("changed");
+      ordinaryPrivacy?.announce();
     } catch (e) { report(e); } finally { setBusy(false); }
   }
   async function createWorkspace(event) {
@@ -8925,10 +8991,11 @@ function DjangoFoundation() {
     <section className="auth-card">
       <h1>JobTracker Hub</h1>
       {error && <p role="alert" className="workspace-pop-err">{error}</p>}
-      {phase === "loading" ? <p role="status">Checking session…</p> : phase === "unavailable" ? <p>Session could not be verified. Refresh to continue.</p> : phase === "mfa" ?
+      {phase === "loading" ? <p role="status">Checking session…</p> : phase === "unavailable" ? <p>Session could not be verified. Refresh to continue.</p> : phase === "disclosure" ?
+        <section><h2>Set up your authenticator</h2><p>Open the temporary setup page before starting. Opening it does not issue a key or recovery codes.</p><button className="btn" type="button" onClick={openOrdinaryDisclosure}>Continue to authenticator setup</button></section> : phase === "mfa" ?
         <form onSubmit={submitCode}>
           <h2>Two-step verification</h2>
-          {emailSentTo ? <p>We emailed a 6-digit code to {emailSentTo}. It expires in 10 minutes.</p> : <p>Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>}
+          {emailSentTo ? <p>We emailed a 6-digit code{ordinaryPrivacy ? " to your confirmed address" : " to " + emailSentTo}. It expires in 10 minutes.</p> : <p>Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>}
           <label>Code<input className="auth-input auth-code" autoComplete="one-time-code" autoFocus required maxLength={32} value={code} onChange={e=>setCode(e.target.value)} /></label>
           <button className="btn primary" disabled={busy || !code.trim()}>Verify</button>
           {passkeyAvailable && <button type="button" className="btn auth-link" disabled={busy} onClick={signInWithPasskey}>Use a passkey (Face ID / Touch ID)</button>}
@@ -8947,11 +9014,11 @@ function DjangoFoundation() {
         <form onSubmit={confirmEnrollment}>
           <h2>Set up two-step verification</h2>
           <p>Your account requires an authenticator app (Google Authenticator, 1Password, Apple Passwords or similar). Add this account, then enter the 6-digit code it shows.</p>
-          {mfaQr && <><p>On another device, scan this with your authenticator app:</p>
+          {!confirming && <>{mfaQr && <><p>On another device, scan this with your authenticator app:</p>
             <img alt="Setup QR code" width="200" height="200" style={{background:"#fff",borderRadius:8}} src={"data:image/svg+xml;utf8," + encodeURIComponent(mfaQr)} /></>}
           <p>On this device: <a href={mfaUri}>Open in authenticator app</a></p>
           <p>Or enter this setup key manually:</p>
-          <p><code style={{wordBreak:"break-all",userSelect:"all"}}>{mfaSecret.replace(/(.{4})/g, "$1 ").trim()}</code></p>
+          <p><code style={{wordBreak:"break-all",userSelect:"all"}}>{mfaSecret.replace(/(.{4})/g, "$1 ").trim()}</code></p></>}
           <label>6-digit code<input className="auth-input auth-code" autoComplete="one-time-code" inputMode="numeric" autoFocus required maxLength={8} value={code} onChange={e=>setCode(e.target.value)} /></label>
           <button className="btn primary" disabled={busy || !code.trim()}>Confirm and continue</button>
           <button type="button" className="btn auth-link" disabled={busy} onClick={signOut}>Sign out</button>
@@ -9013,7 +9080,8 @@ function DjangoFoundation() {
 }
 const applicationRoot = ReactDOM.createRoot(document.getElementById("root"));
 window.jthGatewaySession?.onEnd(() => applicationRoot.unmount());
-if (!window.jthGatewaySession?.ended) applicationRoot.render(<ErrorBoundary>{window.JTH_DJANGO === true ? <DjangoFoundation /> : <App />}</ErrorBoundary>);
+window.jthOrdinaryPrivacy?.onRetire(() => applicationRoot.unmount());
+if (!window.jthGatewaySession?.ended && !window.jthOrdinaryPrivacy?.retired) applicationRoot.render(<ErrorBoundary>{window.JTH_DJANGO === true ? <DjangoFoundation /> : <App />}</ErrorBoundary>);
 </script>
 </body>
 </html>

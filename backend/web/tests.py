@@ -62,12 +62,65 @@ class PrivateHistoryTests(TestCase):
         self.client.logout()
         self.assertEqual(self.client.get('/api/workspaces/').status_code, 401)
 
-    def test_public_auth_static_and_gateway_are_not_given_native_document_handling(self):
-        for path in ('/', '/auth/help/', '/api/health', '/api/auth/options', '/favicon.svg'):
+    def test_ordinary_legacy_entries_have_their_own_early_guard_without_native_authority(self):
+        # 01A deliberately excluded the legacy root. 01B adds its distinct
+        # public/private React lifecycle; the native actor/document protocol stays off.
+        for authenticated in (True, False):
+            if not authenticated:
+                self.client.logout()
+            for path in ('/', '/auth/existing/'):
+                with self.subTest(authenticated=authenticated, path=path):
+                    response = self.client.get(path)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertNotIn('X-JTH-Private-Actor', response)
+                    self.assertContains(response, 'data-private-legacy="true"', count=1)
+                    self.assertContains(response, 'data-ordinary-private-history="starting"', count=1)
+                    self.assertContains(response, 'body>:not(#ordinary-private-status){display:none!important}')
+                    self.assertContains(response, 'id="ordinary-private-status"', count=1)
+                    self.assertNotContains(response, 'data-private-actor=')
+                    self.assertNotContains(response, 'id="private-history-status"')
+                    self.assertNotContains(response, 'window.JTH_GATEWAY_PAGE =')
+                    html = response.content.decode()
+                    self.assertLess(html.index('/static/web/private_history.js'), html.index('id="root"'))
+                    self.assertIn('no-store', response['Cache-Control'])
+        # Receiving the public React shell never creates an authenticated session.
+        self.assertEqual(self.client.get('/api/auth/me').status_code, 401)
+        self.assertEqual(self.client.get('/app/').status_code, 302)
+
+    def test_public_native_auth_and_static_responses_do_not_load_private_guards(self):
+        self.client.logout()
+        for path in ('/auth/sign-in/', '/auth/help/', '/auth/verify/', '/auth/recovery/',
+                     '/auth/enrollment-required/', '/auth/email/', '/auth/verify/email/',
+                     '/api/health', '/api/auth/options', '/favicon.svg'):
             response = self.client.get(path)
             self.assertNotIn('X-JTH-Private-Actor', response)
             if not response.streaming:
                 self.assertNotIn(b'private_history.js', response.content)
+                self.assertNotIn(b'data-private-legacy=', response.content)
+                self.assertNotIn(b'data-private-actor=', response.content)
+
+    def test_gateway_root_keeps_its_own_bootstrap_and_context_enforcement(self):
+        from types import ModuleType
+        from django.test import Client
+        from django.urls import include, path
+        from gateway.views import index
+        urls = ModuleType('privacy_gateway_entry_test')
+        urls.urlpatterns = [path('', index), path('', include('gateway.urls'))]
+        with override_settings(JTH_GATEWAY=True, ROOT_URLCONF=urls):
+            gateway_client = Client(enforce_csrf_checks=True)
+            response = gateway_client.get('/')
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, 'window.JTH_GATEWAY_LOGIN = true;')
+            self.assertContains(response, 'window.JTH_GATEWAY_PAGE =')
+            self.assertContains(response, 'src="/gateway-session.js"')
+            self.assertNotContains(response, '/static/web/private_history.js')
+            self.assertNotContains(response, 'data-private-legacy=')
+            self.assertNotContains(response, 'data-ordinary-private-history=')
+            self.assertNotIn('X-JTH-Private-Actor', response)
+            self.assertIn('no-store', response['Cache-Control'])
+            self.assertEqual(gateway_client.get('/api/gateway/context').status_code, 409)
+
+    def test_gateway_middleware_does_not_apply_native_document_policy(self):
         from .private_history import PrivateHistoryMiddleware
         from django.http import HttpResponse
         from django.test import RequestFactory

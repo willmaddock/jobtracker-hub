@@ -1,0 +1,56 @@
+{% load static %}<!doctype html>
+<html lang="en" data-ordinary-private-history="starting">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Authenticator setup · JobTracker Hub</title>
+  <script src="{% static 'web/theme.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'web/tokens.css' %}">
+  <link rel="stylesheet" href="{% static 'web/auth.css' %}">
+  <link rel="stylesheet" href="{% static 'web/auth_disclosure.css' %}">
+  <script src="{% static 'web/private_history.js' %}" data-private-legacy="true" data-private-disclosure="true"></script>
+  <script src="{% static 'web/auth_client.js' %}" defer></script>
+  <script src="{% static 'web/auth_disclosure.js' %}" defer></script>
+</head>
+<body>
+<dialog id="ordinary-private-status" open aria-label="Session privacy"><p role="status">This non-sensitive setup page requires JavaScript and styles to initialize. No setup has started.</p><p><a href="{{ auth_links.continue_url }}">Check session and continue</a> · <a href="{{ auth_links.help }}">Sign-in support</a></p></dialog>
+<main id="disclosure" class="auth-card" data-actor="{{ disclosure_actor }}" data-continue="{{ auth_links.continue_url }}" data-fresh="{{ auth_links.disclosure }}">
+  <h1 tabindex="-1">Set up your authenticator</h1>
+  <p id="disclosure-status" role="status">This page requires JavaScript. Setup has not started. If initialization fails, use the session and support links below.</p>
+  <p>Setup keys and new recovery codes are temporary. Leaving, reloading or switching to another app closes their display. They will not be restored through browser history.</p>
+  <p>Scan the QR using another device, or add the manual key to your authenticator. On this device, copy the key before switching apps, then return to a fresh page and choose confirmation only. No secret is placed in a navigation link.</p>
+  <p>If you already added a key to your authenticator, you can deliberately confirm the current setup without displaying that key again. Another session may have changed that setup.</p>
+  <fieldset id="disclosure-controls" disabled>
+    <legend>Authenticator setup</legend>
+    <button id="disclosure-begin" disabled type="button">Start or deliberately restart setup</button>
+    <button id="disclosure-resume" disabled type="button">I already added a key — confirm current setup</button>
+    <section id="disclosure-material" hidden aria-label="Authenticator setup key"></section>
+    <form id="disclosure-confirm" novalidate hidden>
+      <label for="disclosure-code">6-digit authenticator code</label>
+      <input id="disclosure-code" name="code" inputmode="numeric" autocomplete="one-time-code" required minlength="6" pattern="\s*[0-9]{6}\s*" aria-invalid="false" aria-describedby="disclosure-code-error">
+      <p id="disclosure-code-error" class="feedback error" hidden></p>
+      <button type="submit">Confirm setup</button>
+    </form>
+    <section id="disclosure-recovery" hidden aria-labelledby="recovery-heading">
+      <h2 id="recovery-heading" tabindex="-1">Save your recovery codes</h2>
+      <p>Each code works once. These codes are shown only in this response. Store them safely before continuing.</p>
+      <ul id="disclosure-codes"></ul>
+      <label><input id="disclosure-saved" type="checkbox"> I have saved these codes</label>
+      <p>This acknowledgment does not verify that your copy was saved successfully.</p>
+      <button id="disclosure-continue" disabled type="button">Continue</button>
+    </section>
+    <button id="disclosure-leave" type="button">Leave without saved codes</button>
+    <section id="disclosure-leave-warning" hidden aria-label="Leave this display">
+      <p>Leaving closes this display. Unsaved recovery codes cannot be redisplayed. Your configured authenticator and other already supported factors remain available. Contact your account administrator if you need an assisted MFA reset; reset removes existing MFA factors. This page cannot regenerate codes.</p>
+      <button id="disclosure-stay" type="button">Stay on this page</button>
+      <button id="disclosure-leave-confirm" type="button">Close display and leave</button>
+    </section>
+  </fieldset>
+  <section id="disclosure-guidance">
+    <h2>Continue safely</h2>
+    <p>A timeout, crash or lost response may follow successful setup. Newly issued codes cannot be retrieved again. Do not repeat confirmation to obtain another copy. Use your configured authenticator or another supported factor; contact your account administrator if an assisted reset is needed.</p>
+    <p><a id="disclosure-fresh" href="{{ auth_links.disclosure }}">Open a fresh setup page</a> · <a id="disclosure-return" href="{{ auth_links.continue_url }}">Check session and continue</a> · <a href="{{ auth_links.help }}">Sign-in support</a></p>
+  </section>
+</main>
+</body>
+</html>

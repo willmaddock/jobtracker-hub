@@ -50,6 +50,21 @@ test('GET uses exact absolute same-origin URL, session cookies and no cache/redi
   assert.equal(f.timers.size, 0);
 });
 
+test('disclosure opt-in binds only the successful begin response and preserves default envelopes', async () => {
+  const binding = 'ed1.' + 'a'.repeat(64);
+  const f = fixture(url => Promise.resolve(reply(200, url.endsWith('/csrf') ? {csrfToken:TOKEN_A} : {secret:'SYNTHETIC'}, {'X-JTH-Enrollment-Disclosure':binding})));
+  const issued = await f.client.request('/api/auth/mfa/enroll/begin', {withEnrollmentDisclosure:true});
+  assert.equal(issued.enrollmentDisclosure, binding);
+  assert.equal((await f.client.request('/api/auth/mfa/enroll/begin')).enrollmentDisclosure, undefined);
+  for (const p of ['/api/auth/me','/api/auth/mfa/enroll/confirm','/api/auth/login']) {
+    await assert.rejects(f.client.request(p,{withEnrollmentDisclosure:true}), {code:'invalid_request'});
+  }
+  for (const header of ['', 'ed1.'+'g'.repeat(64), 'ed1.'+'a'.repeat(63), 'other']) {
+    const bad = fixture(url=>Promise.resolve(reply(200,url.endsWith('/csrf')?{csrfToken:TOKEN_A}:{secret:'SYNTHETIC'}, {'X-JTH-Enrollment-Disclosure':header})));
+    await assert.rejects(bad.client.request('/api/auth/mfa/enroll/begin',{withEnrollmentDisclosure:true}),{code:'unexpected_response'});
+  }
+});
+
 test('exact endpoint allowlist rejects origins, URL normalization, queries and unsupported APIs', async () => {
   const f = fixture();
   for (const endpoint of ['https://evil.example/api/auth/login', ORIGIN + '/api/auth/login', '//evil.example/api/auth/login',

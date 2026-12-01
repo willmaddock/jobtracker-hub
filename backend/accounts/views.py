@@ -48,7 +48,7 @@ setup with side effects to report on.
 """
 from __future__ import annotations
 
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import SESSION_KEY, authenticate, login, logout
 from django.middleware.csrf import get_token
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
@@ -245,10 +245,22 @@ class MfaEnrollBeginView(APIView):
     def post(self, request):
         try:
             mfa_session.assert_current_actor(request)
-            secret, uri = mfa.begin_enrollment(request.user)
+            binding = None
+            eligible = (not settings.JTH_GATEWAY and getattr(request, "gateway_lineage", None) is None
+                        and request.user.is_active and request.session.session_key
+                        and request.session.get(SESSION_KEY) == str(request.user.pk)
+                        and mfa_session.PENDING_KEY not in request.session
+                        and (settings.MFA_REQUIRED or mfa_session.is_verified(request)))
+            if eligible:
+                secret, uri, binding = mfa.begin_enrollment_disclosure(request.user, request.session.session_key)
+            else:
+                secret, uri = mfa.begin_enrollment(request.user)
         except mfa.AlreadyEnrolled:
             return _mfa_error("mfa_already_enrolled", "Multi-factor authentication is already set up.", status.HTTP_409_CONFLICT)
-        return Response({"secret": secret, "otpauth_uri": uri, "qr_svg": _qr_svg(uri)})
+        response = Response({"secret": secret, "otpauth_uri": uri, "qr_svg": _qr_svg(uri)})
+        if binding is not None:
+            response["X-JTH-Enrollment-Disclosure"] = binding
+        return response
 
 
 @method_decorator(never_cache, name="dispatch")

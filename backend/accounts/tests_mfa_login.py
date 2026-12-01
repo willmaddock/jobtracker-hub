@@ -467,3 +467,70 @@ class ThrottleTests(HttpMixin, TestCase):
         other_ip = self.client.post('/api/auth/login', {'username': 'alice', 'password': 'wrong'}, format='json',
                                     HTTP_X_CSRFTOKEN=token, REMOTE_ADDR='198.51.100.2')
         self.assertEqual((other_ip.status_code, other_ip.json()['code']), (401, 'invalid_credentials'))
+
+
+@override_settings(JTH_GATEWAY=False, AUTH_THROTTLE_RATES={})
+class EnrollmentDisclosureHttpTests(HttpMixin, TestCase):
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.user = User.objects.create_user(username="binding-http", password=PW)
+        self.client = APIClient(enforce_csrf_checks=True)
+
+    def test_required_and_optional_two_session_replacement_and_completion(self):
+        import json
+        import re
+        for required in (True, False):
+            with self.subTest(required=required), override_settings(MFA_REQUIRED=required):
+                MfaDevice.objects.filter(user=self.user).delete()
+                self.client = APIClient(enforce_csrf_checks=True)
+                other = APIClient(enforce_csrf_checks=True)
+                self.login(self.user.username)
+                self.login(self.user.username, client=other)
+                begun = self.post('/api/auth/mfa/enroll/begin')
+                self.assertEqual(set(begun.json()), {'secret', 'otpauth_uri', 'qr_svg'})
+                binding = begun.get('X-JTH-Enrollment-Disclosure')
+                self.assertIsNotNone(binding, 'Successful ordinary issuance requires its atomic binding header.')
+                def snapshot():
+                    page = self.client.get('/auth/existing/')
+                    return json.loads(re.search(r'<script id="ordinary-auth-presentation" type="application/json">(.*?)</script>', page.content.decode()).group(1))
+                self.assertTrue(snapshot()['enrollment_disclosure_binding'] == binding)
+                second = self.post('/api/auth/mfa/enroll/begin', client=other)
+                self.assertTrue(snapshot()['enrollment_disclosure_binding'] != binding)
+                done = self.post('/api/auth/mfa/enroll/confirm', {'code': self.code_now(second.json()['secret'])}, client=other)
+                self.assertEqual(done.status_code, 200)
+                state = snapshot()
+                self.assertIsNone(state['enrollment_disclosure_binding'])
+                self.assertEqual(state['phase'], 'verification_required' if required else 'verified')
+                self.assertEqual(self.client.get('/api/workspaces/').status_code, 403 if required else 200)
+                self.assertIsNone(self.client.get('/api/auth/me').get('X-JTH-Enrollment-Disclosure'))
+
+
+    def test_header_captures_issued_attempt_even_if_replaced_before_response_render(self):
+        self.login(self.user.username)
+        captured = []
+        def restart_after_issue(uri):
+            row = MfaDevice.objects.get(user=self.user)
+            captured.append(mfa._disclosure_binding(row, self.client.session.session_key))
+            mfa.begin_enrollment(self.user)
+            return '<svg></svg>'
+        with mock.patch('accounts.views._qr_svg', side_effect=restart_after_issue):
+            response = self.post('/api/auth/mfa/enroll/begin')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.get('X-JTH-Enrollment-Disclosure') == captured[0])
+        self.assertTrue(response.get('X-JTH-Enrollment-Disclosure') != mfa.current_enrollment_disclosure(self.user, self.client.session.session_key))
+
+    def test_passive_metadata_exposes_only_opaque_binding_and_never_writes(self):
+        from accounts.models import MfaRecoveryCode
+        self.login(self.user.username)
+        begun = self.post('/api/auth/mfa/enroll/begin')
+        device = MfaDevice.objects.get(user=self.user)
+        before = (dict(self.client.session), list(MfaRecoveryCode.objects.values()), device.secret_encrypted)
+        for _ in range(2):
+            with CaptureQueriesContext(connection) as queries:
+                response = self.client.get('/auth/existing/')
+            self.assertFalse(any(q['sql'].lstrip().upper().startswith(('UPDATE', 'INSERT', 'DELETE')) for q in queries))
+            for secret in (begun.json()['secret'], begun.json()['otpauth_uri'], device.secret_encrypted, self.client.session.session_key):
+                self.assertTrue(secret not in response.content.decode(), 'Passive HTML must not expose sensitive binding inputs.')
+        device.refresh_from_db()
+        self.assertTrue(before == (dict(self.client.session), list(MfaRecoveryCode.objects.values()), device.secret_encrypted))

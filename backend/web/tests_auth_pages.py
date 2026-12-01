@@ -47,6 +47,165 @@ class AuthPageTests(TestCase):
         return self.post('/api/auth/login', {'username': user.username,
                          'password': 'pw123456' if user.pk == self.user.pk else 'fixture-password'})
 
+    def test_disclosure_document_is_non_sensitive_and_read_only(self):
+        self.login(self.plain)
+        before = deepcopy(dict(self.client.session))
+        for method in ('get', 'head', 'get'):
+            response = getattr(self.client, method)('/auth/disclosure/?next=%2Fapp%2Faccount%2Fpreferences%2F')
+            self.assertEqual(response.status_code, 200)
+            self.assertIn('no-store', response['Cache-Control'])
+            self.assertIn("script-src 'self'", response['Content-Security-Policy'])
+            self.assertNotIn('unsafe-inline', response['Content-Security-Policy'])
+            if method != 'head':
+                self.assertContains(response, 'id="disclosure-begin" disabled')
+                self.assertContains(response, 'id="disclosure-material" hidden')
+                self.assertContains(response, '/auth/continue/?next=%2Fapp%2Faccount%2Fpreferences%2F')
+                self.assertNotContains(response, 'otpauth://')
+                self.assertNotContains(response, 'recovery_codes')
+                self.assertNotContains(response, 'window.JTH_DJANGO')
+        self.assertEqual(dict(self.client.session), before)
+        self.assertFalse(MfaDevice.objects.filter(user=self.plain).exists())
+        self.assertFalse(MfaRecoveryCode.objects.filter(device__user=self.plain).exists())
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_disclosure_route_rejects_unsupported_and_inconsistent_states(self):
+        self.assertRedirects(self.client.get('/auth/disclosure/'), '/auth/sign-in/', fetch_redirect_response=False)
+        self.login(self.plain)
+        for method in ('post', 'put', 'patch', 'delete', 'options'):
+            self.assertEqual(getattr(self.client, method)('/auth/disclosure/').status_code, 405)
+        self.login()  # Pending account B must not reuse authenticated setup account A.
+        self.assertRedirects(self.client.get('/auth/disclosure/'), '/auth/sign-in/', fetch_redirect_response=False)
+        with override_settings(JTH_GATEWAY=True):
+            for method in ('get', 'head', 'post'):
+                self.assertEqual(getattr(self.client, method)('/auth/disclosure/').status_code, 404)
+
+    @override_settings(MFA_REQUIRED=False)
+    def test_disclosure_optional_verified_identity_and_safe_return(self):
+        self.login(self.plain)
+        response = self.client.get('/auth/disclosure/?next=https://evil.example/')
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'evil.example')
+        self.assertFalse(MfaDevice.objects.filter(user=self.plain).exists())
+
+    def test_legacy_resume_identity_probe_is_read_only_and_does_not_enroll_or_issue_codes(self):
+        self.login(self.plain)
+        before = dict(self.client.session)
+        for _ in range(2):
+            identity = self.client.get('/api/auth/me')
+            self.assertEqual(identity.status_code, 200)
+            self.assertEqual(identity.json()['id'], self.plain.pk)
+            self.assertNotIn('workspaces', identity.json())
+            self.assertIn('no-store', identity['Cache-Control'])
+        self.assertEqual(dict(self.client.session), before)
+        self.assertFalse(MfaDevice.objects.filter(user=self.plain).exists())
+        self.assertFalse(MfaRecoveryCode.objects.filter(device__user=self.plain).exists())
+        self.assertFalse(EmailCode.objects.exists())
+        self.assertEqual(len(mail.outbox), 0)
+
+    def ordinary_snapshot(self, path='/auth/existing/'):
+        import json
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200)
+        match = re.search(r'<script id="ordinary-auth-presentation" type="application/json">(.*?)</script>', response.content.decode())
+        self.assertIsNotNone(match, 'Ordinary HTML must carry the current read-only server projection.')
+        return json.loads(match.group(1))
+
+    def test_conflicting_pending_actor_has_me_identity_but_invalid_fresh_presentation(self):
+        self.login(self.plain)
+        self.assertEqual(self.client.get('/api/auth/me').json()['id'], self.plain.pk)
+        accepted = self.login()
+        self.assertTrue(accepted.json()['mfa_required'])
+        identity = self.client.get('/api/auth/me')
+        self.assertEqual(identity.status_code, 200)
+        self.assertEqual(identity.json()['id'], self.plain.pk)
+        self.assertNotIn('workspaces', identity.json())
+        self.assertEqual(self.client.session['mfa_pending']['uid'], self.user.pk)
+        self.assertContains(self.client.get('/auth/sign-in/'), 'id="restart-guidance"')
+        before = deepcopy(dict(self.client.session))
+        key = self.client.session.session_key
+        for path in ('/', '/auth/existing/'):
+            snapshot = self.ordinary_snapshot(path)
+            self.assertEqual(snapshot, {'v': 2, 'actor': self.plain.pk, 'phase': 'invalid', 'application_admitted': False, 'enrollment_disclosure_binding': None})
+        self.assertEqual(dict(self.client.session), before)
+        self.assertEqual(self.client.session.session_key, key)
+        self.assertFalse(MfaDevice.objects.filter(user=self.plain).exists())
+        self.assertFalse(MfaRecoveryCode.objects.filter(device__user=self.plain).exists())
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_ordinary_projection_rejects_bad_pending_without_cleanup_or_workspace_queries(self):
+        self.login(self.plain)
+        for marker in (None, 'malformed', {}, {'uid': self.plain.pk, 'ts': 0, 'primary_method': 'password'},
+                       {'uid': self.user.pk, 'ts': int(time.time()), 'primary_method': 'password'}):
+            session = self.client.session
+            session['mfa_pending'] = marker
+            session.save()
+            before = deepcopy(dict(self.client.session))
+            with self.subTest(marker=marker), CaptureQueriesContext(connection) as queries:
+                snapshot = self.ordinary_snapshot()
+                self.assertEqual(snapshot['phase'], 'invalid')
+                self.assertFalse(snapshot['application_admitted'])
+                self.assertEqual(snapshot['actor'], self.plain.pk)
+            self.assertFalse([q['sql'] for q in queries if Workspace._meta.db_table in q['sql'].lower()])
+            self.assertEqual(dict(self.client.session), before)
+
+    def test_fresh_ordinary_projection_tracks_enrollment_then_verified_without_issuing_material(self):
+        self.login(self.plain)
+        before = deepcopy(dict(self.client.session))
+        for _ in range(2):
+            snapshot = self.ordinary_snapshot()
+            self.assertEqual(snapshot['phase'], 'enrollment_required')
+            self.assertEqual(snapshot['actor'], self.plain.pk)
+            self.assertFalse(snapshot['application_admitted'])
+        self.assertEqual(dict(self.client.session), before)
+        self.assertFalse(MfaDevice.objects.filter(user=self.plain).exists())
+        self.client.force_login(self.user)
+        session = self.client.session
+        session['mfa_verified'] = True
+        session.save()
+        snapshot = self.ordinary_snapshot()
+        self.assertEqual(snapshot['phase'], 'verified')
+        self.assertTrue(snapshot['application_admitted'])
+        self.assertEqual(snapshot['actor'], self.user.pk)
+
+    @override_settings(MFA_REQUIRED=False)
+    def test_optional_existing_admission_does_not_fabricate_verification(self):
+        self.client.force_login(self.plain)
+        before = dict(self.client.session)
+        snapshot = self.ordinary_snapshot()
+        self.assertEqual(snapshot['phase'], 'invalid')  # Existing projection intentionally has no invented enrollment phase.
+        self.assertTrue(snapshot['application_admitted'])  # Existing optional-MFA admission remains supported.
+        self.assertEqual(snapshot['actor'], self.plain.pk)
+        self.assertNotIn('mfa_verified', self.client.session)
+        self.assertEqual(dict(self.client.session), before)
+
+    @override_settings(MFA_REQUIRED=False)
+    def test_optional_admission_never_overrides_any_pending_marker(self):
+        self.client.force_login(self.plain)
+        for marker in (None, {}, {'uid': self.user.pk, 'ts': int(time.time()), 'primary_method': 'password'}):
+            session = self.client.session
+            session['mfa_pending'] = marker
+            session.save()
+            before = deepcopy(dict(self.client.session))
+            snapshot = self.ordinary_snapshot()
+            self.assertEqual(snapshot['phase'], 'invalid')
+            self.assertFalse(snapshot['application_admitted'])
+            self.assertEqual(dict(self.client.session), before)
+
+    def test_expired_same_actor_pending_projection_is_read_only(self):
+        self.client.force_login(self.user)
+        session = self.client.session
+        session['mfa_pending'] = {'uid': self.user.pk, 'ts': 0, 'primary_method': 'password'}
+        session.pop('mfa_verified', None)
+        session.save()
+        before = deepcopy(dict(self.client.session))
+        codes = MfaRecoveryCode.objects.filter(device__user=self.user).count()
+        snapshot = self.ordinary_snapshot()
+        self.assertEqual(snapshot['actor'], self.user.pk)
+        self.assertEqual(snapshot['phase'], 'invalid')
+        self.assertFalse(snapshot['application_admitted'])
+        self.assertEqual(dict(self.client.session), before)
+        self.assertEqual(MfaRecoveryCode.objects.filter(device__user=self.user).count(), codes)
+
     def test_named_routes_and_anonymous_navigation(self):
         targets = {'sign-in': 200, 'continue': 302, 'verify': 302, 'help': 200, 'enrollment-required': 302,
                    'recovery': 302, 'email-mfa': 302, 'existing': 200}
@@ -111,8 +270,8 @@ class AuthPageTests(TestCase):
             response = self.client.get(reverse('auth:' + name))
             self.assertEqual(response['Location'], reverse('auth:enrollment-required'))
         response = self.client.get(reverse('auth:enrollment-required'))
-        self.assertContains(response, 'Open existing setup interface')
-        self.assertContains(response, 'href="/auth/existing/"')
+        self.assertContains(response, 'Open authenticator setup')
+        self.assertContains(response, 'href="/auth/disclosure/"')
         self.assertNotContains(response, 'auth-form')
         self.assertEqual(dict(self.client.session), before)
         self.assertFalse(MfaDevice.objects.filter(user=self.plain).exists())
@@ -763,7 +922,7 @@ class ContinuationTests(TestCase):
         query = '?' + urlencode({'next': self.pipeline})
         self.assertEqual(self.client.get('/auth/continue/' + query)['Location'], '/auth/enrollment-required/' + query)
         page = self.client.get('/auth/enrollment-required/' + query)
-        self.assertContains(page, '/auth/existing/' + query)
+        self.assertContains(page, '/auth/disclosure/' + query)
         self.assertNotContains(page, 'href="/"')
         compat = self.client.get('/auth/existing/' + query)
         self.assertContains(compat, '/auth/continue/' + query)

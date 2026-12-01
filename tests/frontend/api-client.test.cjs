@@ -546,3 +546,33 @@ test('gateway adapter decodes within the guard before accepting a transition',as
  try{const {client}=setup(async()=>response(200,'{broken'));await assert.rejects(client.request('/api/auth/me'),{code:'unexpected_response'});assert.equal(consumed,1);assert.equal(decoded,true);}
  finally{if(previous===undefined)delete globalThis.jthGatewaySession;else globalThis.jthGatewaySession=previous;}
 });
+
+
+test('enrollment disclosure header is opt-in, endpoint-specific and never replayed',async(t)=>{
+  const before=globalThis.location;globalThis.location={origin:'https://app.test'};t.after(()=>{globalThis.location=before;});
+  const token='ed1.'+'a'.repeat(64);let calls=0;
+  const {client}=setup(async(path)=>{calls++;return path.endsWith('csrf')?response(200,{csrfToken:'synthetic'}):{...response(200,{secret:'synthetic-only'}),url:'https://app.test/api/auth/mfa/enroll/begin',redirected:false,headers:new Headers({'X-JTH-Enrollment-Disclosure':token})};});
+  await client.bootstrap();
+  const result=await client.request('/api/auth/mfa/enroll/begin',{method:'POST',withEnrollmentDisclosure:true});
+  assert.equal(result.enrollmentDisclosure,token);assert.deepEqual(result.data,{secret:'synthetic-only'});assert.equal(calls,2);
+  await assert.rejects(client.request('/api/auth/me',{withEnrollmentDisclosure:true}),{code:'invalid_request'});
+  assert.equal(calls,2);
+  for(const header of [null,'','ed1.invalid']){
+    let count=0;const f=setup(async(path)=>{count++;return path.endsWith('csrf')?response(200,{csrfToken:'synthetic'}):{...response(200,{}),url:'https://app.test/api/auth/mfa/enroll/begin',headers:new Headers(header?{'X-JTH-Enrollment-Disclosure':header}:{})};}).client;
+    await f.bootstrap();await assert.rejects(f.request('/api/auth/mfa/enroll/begin',{method:'POST',withEnrollmentDisclosure:true}),{code:'unexpected_response'});assert.equal(count,2);
+  }
+});
+
+
+test('enrollment binding rejects redirected, wrong-origin and stale successful responses',async(t)=>{
+ const prior=globalThis.location;globalThis.location={origin:'https://app.test'};t.after(()=>{globalThis.location=prior;});
+ const binding='ed1.'+'a'.repeat(64);
+ for(const override of [{redirected:true},{url:'https://outside.test/api/auth/mfa/enroll/begin'},{url:'https://app.test/api/auth/mfa/enroll/begin/'}]){
+  const {client}=setup(async(path)=>path.endsWith('csrf')?response(200,{csrfToken:'synthetic'}):{...response(200,{}),headers:new Headers({'X-JTH-Enrollment-Disclosure':binding}),url:'https://app.test/api/auth/mfa/enroll/begin',...override});
+  await client.bootstrap();await assert.rejects(client.request('/api/auth/mfa/enroll/begin',{method:'POST',withEnrollmentDisclosure:true}),{code:'unexpected_response'});
+ }
+ let release;const {client,context}=setup(async(path)=>path.endsWith('csrf')?response(200,{csrfToken:'synthetic'}):new Promise(r=>release=r));
+ await client.bootstrap();const pending=client.request('/api/auth/mfa/enroll/begin',{method:'POST',withEnrollmentDisclosure:true});context.select(3);
+ release({...response(200,{}),headers:new Headers({'X-JTH-Enrollment-Disclosure':binding}),url:'https://app.test/api/auth/mfa/enroll/begin'});
+ await assert.rejects(pending,{code:'stale_response'});
+});

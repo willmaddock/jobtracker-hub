@@ -20,7 +20,7 @@ from .query_state import PipelineQuery, SORTS, STATUSES
 
 AUTH_LINKS = {'sign_in': 'sign-in', 'email_sign_in': 'email-sign-in', 'continue_url': 'continue',
               'verify': 'verify', 'recovery': 'recovery', 'email_mfa': 'email-mfa', 'help': 'help',
-              'enrollment_required': 'enrollment-required', 'existing': 'existing'}
+              'enrollment_required': 'enrollment-required', 'existing': 'existing', 'disclosure': 'disclosure'}
 
 
 def _positive_id(value):
@@ -212,6 +212,15 @@ def recovery(request):
 @ordinary_page
 def email_mfa(request):
     return alternative(request, 'email', 'web/auth/email_mfa.html')
+
+
+@ordinary_page
+def disclosure(request):
+    state = presentation(request)
+    if state.state not in ('enrollment_required', 'verified'):
+        return phase_redirect(request, state)
+    # Non-sensitive shell only. Mutations and eligibility stay in existing APIs.
+    return auth_render(request, 'web/auth/disclosure.html', {'disclosure_actor': request.user.pk})
 
 
 @ordinary_page

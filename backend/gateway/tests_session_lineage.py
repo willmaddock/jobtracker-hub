@@ -43,6 +43,33 @@ class LineageTests(TransactionTestCase):
     def row(self):
         return GatewaySessionLineage.objects.get(pk=lineage.cookie_id(type('Request', (), {'COOKIES':{k:v.value for k,v in self.client.cookies.items()}})()))
 
+    def test_enrollment_writes_rollback_with_the_gateway_owning_transaction(self):
+        from accounts.models import MfaRecoveryCode
+        first = self.post(self.client, self.binding)
+        self.assertEqual(first.status_code, 200)
+        binding = first[ctx.HEADER]
+        actor = get_user_model().objects.get(username='A')
+        def enroll(path, body):
+            csrf = self.client.get('/api/auth/csrf').json()['csrfToken']
+            return self.client.post(path, json.dumps(body), content_type='application/json',
+                                    HTTP_X_JTH_CONTEXT=binding, HTTP_X_CSRFTOKEN=csrf)
+        with mock.patch.object(lineage.Binding, 'finalize', side_effect=OperationalError('synthetic enrollment commit failure')):
+            failed = enroll('/api/auth/mfa/enroll/begin', {})
+        self.assertEqual(failed.status_code, 503)
+        self.assertNotIn('secret', failed.json())
+        self.assertFalse(MfaDevice.objects.filter(user=actor).exists())
+        begun = enroll('/api/auth/mfa/enroll/begin', {})
+        self.assertEqual(begun.status_code, 200)
+        self.assertNotIn('X-JTH-Enrollment-Disclosure', begun)
+        old_key = self.client.session.session_key
+        with mock.patch.object(lineage.Binding, 'finalize', side_effect=OperationalError('synthetic enrollment commit failure')):
+            failed = enroll('/api/auth/mfa/enroll/confirm', {'code':totp.totp_at(begun.json()['secret'], time.time())})
+        self.assertEqual(failed.status_code, 503)
+        self.assertNotIn('recovery_codes', failed.json())
+        self.assertIsNone(MfaDevice.objects.get(user=actor).confirmed_at)
+        self.assertFalse(MfaRecoveryCode.objects.filter(device__user=actor).exists())
+        self.assertEqual(self.client.session.session_key, old_key)
+
     def test_session_and_authority_commit_on_same_connection_and_transaction(self):
         writes, committed = [], []
         def inspect(execute, sql, params, many, context):
@@ -86,7 +113,9 @@ class LineageTests(TransactionTestCase):
         user = get_user_model().objects.get(username='A')
         user.email = 'a@example.test'
         user.save(update_fields=['email'])
-        secret, _ = mfa.begin_enrollment(user)
+        issued = mfa.begin_enrollment(user)
+        self.assertEqual(len(issued), 2)  # Ordinary disclosure transport does not change shared callers.
+        secret, _ = issued
         past = time.time() - 90
         mfa.confirm_enrollment(user, totp.totp_at(secret, past), now=past)
         first = self.post(self.client, self.binding)

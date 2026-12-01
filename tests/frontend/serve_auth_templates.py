@@ -83,7 +83,8 @@ def main():
                 Application.objects.create(workspace=space, section='applications',
                                            company='PRIVATE PRIVACY ' + label.upper(), role_label='Synthetic private role')
         privacy_fault, privacy_requests = {}, []
-        privacy_lifecycle = {'strip': False}
+        privacy_lifecycle = {'strip': False, 'materials': False, 'disclosure_materials': False, 'confirm_delay_ms': 0}
+        privacy_mutations = []
         privacy_release = threading.Event()
         privacy_release.set()
         history_events, history_phase = [], 'before-logout'
@@ -104,12 +105,31 @@ def main():
                 privacy_fault.clear()
                 privacy_fault.update(body['privacy_fault'])
                 privacy_requests.clear()
-                if privacy_fault.get('mode') == 'slow':
+                if privacy_fault.get('mode') in ('slow', 'hold'):
                     privacy_release.clear()
                 else:
                     privacy_release.set()
             if 'privacy_lifecycle' in body:
                 privacy_lifecycle['strip'] = body['privacy_lifecycle'] is True
+            if 'privacy_materials' in body:
+                privacy_lifecycle['materials'] = body['privacy_materials'] is True
+            if 'disclosure_materials' in body:
+                privacy_lifecycle['disclosure_materials'] = body['disclosure_materials'] is True
+            if 'confirm_delay_ms' in body:
+                value = body['confirm_delay_ms']
+                privacy_lifecycle['confirm_delay_ms'] = value if type(value) is int and 0 <= value <= 17000 else 0
+            if body.get('privacy_reset_device'):
+                MfaDevice.objects.filter(user__username=privacy_users['a']).delete()
+            if 'privacy_pending' in body:
+                mode = body['privacy_pending']
+                actor = User.objects.get(username=privacy_users['a'])
+                if mode == 'expired':
+                    request.session['mfa_pending'] = {'uid': actor.pk, 'ts': 0, 'primary_method': 'password'}
+                elif mode == 'malformed':
+                    request.session['mfa_pending'] = {'uid': 'bad', 'ts': 'bad'}
+                elif mode == 'contradictory':
+                    request.session['mfa_pending'] = {'uid': user.pk, 'ts': int(time.time()), 'primary_method': 'password'}
+                    request.session['mfa_verified'] = True  # Synthetic inconsistent record only.
             if body.get('privacy_expire') or body.get('privacy_revoke'):
                 from django.contrib.sessions.models import Session
                 sessions = Session.objects.filter(session_key=request.session.session_key)
@@ -149,6 +169,8 @@ def main():
             body = json.loads(request.body or '{}')
             if body.get('kind') in ('recovery', 'recovery-next', 'recovery-privacy'):
                 value = recovery_codes[{'recovery': 0, 'recovery-next': 1, 'recovery-privacy': 2}[body['kind']]]
+            elif body.get('kind') in ('privacy-totp', 'privacy-next-totp'):
+                value = totp.totp_at(mfa._secret_of(MfaDevice.objects.get(user__username=privacy_users['a'])), time.time() + (30 if body['kind'] == 'privacy-next-totp' else 0))
             elif body.get('kind') == 'setup-totp':
                 value = totp.totp_at(mfa._secret_of(MfaDevice.objects.get(user=plain)), time.time())
             elif body.get('kind') == 'email':
@@ -160,7 +182,9 @@ def main():
         def stats(request):
             latest = EmailCode.objects.filter(device__user=user).order_by('-pk').first()
             primary = SignInCode.objects.filter(address=user.email).order_by('-pk').first()
-            return JsonResponse({'mail_count': len(getattr(mail, 'outbox', [])), 'email_codes': EmailCode.objects.count(),
+            return JsonResponse({'privacy_mutations': privacy_mutations,
+                                 'privacy_codes': MfaRecoveryCode.objects.filter(device__user__username=privacy_users['a']).count(),
+                                 'mail_count': len(getattr(mail, 'outbox', [])), 'email_codes': EmailCode.objects.count(),
                                  'user_count': User.objects.count(), 'workspace_count': Workspace.objects.count(),
                                  'setup_started': MfaDevice.objects.filter(user=plain).exists(),
                                  'setup_enrolled': mfa.is_enrolled(plain),
@@ -198,10 +222,14 @@ def main():
                 pass
         application = get_wsgi_application()
         def diagnostic_application(environ, start_response):
+            if environ['REQUEST_METHOD'] == 'POST' and environ['PATH_INFO'].startswith('/api/auth/mfa/'):
+                privacy_mutations.append(environ['PATH_INFO'])
             if environ['PATH_INFO'] == privacy_fault.get('path') and environ['REQUEST_METHOD'] == 'GET':
                 mode = privacy_fault.get('mode')
                 privacy_requests.append({'path': environ['PATH_INFO'], 'mode': mode, 'method': 'GET'})
-                if mode == 'slow':
+                if mode == 'hold':
+                    privacy_release.wait(12)  # Test-only response barrier; guard keeps its existing 5s deadline.
+                elif mode == 'slow':
                     privacy_release.wait(12)
                     start_response('503 Synthetic delayed failure', [('Content-Type', 'text/html'), ('Cache-Control', 'no-store')])
                     return [b'<html><body>Private page unavailable after delayed authorization.</body></html>']
@@ -212,9 +240,44 @@ def main():
                 # Test-only browser-mechanism isolation: permit real BFCache
                 # while independently testing the concealment guard. Production
                 # has no opt-out or equivalent request field.
-                if privacy_lifecycle['strip'] and environ['PATH_INFO'].startswith('/app/'):
+                if privacy_lifecycle['strip'] and (environ['PATH_INFO'].startswith('/app/') or environ['PATH_INFO'] in ('/', '/auth/existing/', '/auth/disclosure/')):
                     headers = [(key, value) for key, value in headers if key.lower() not in {'cache-control', 'pragma', 'expires'}]
                 return start_response(status, headers, exc_info)
+            if (privacy_lifecycle['materials'] or privacy_lifecycle['disclosure_materials']) and not args.gateway and environ['PATH_INFO'] in (
+                    '/api/auth/mfa/enroll/begin', '/api/auth/mfa/enroll/confirm'):
+                # Replace disposable issued materials before they reach a captured UI.
+                # The real endpoints still execute; no usable key/code is an artifact.
+                captured = []
+                def capture(status, headers, exc_info=None):
+                    captured.append((status, headers, exc_info))
+                response = application(environ, capture)
+                try:
+                    payload = b''.join(response)
+                finally:
+                    if hasattr(response, 'close'):
+                        response.close()
+                if captured[0][0].startswith('200'):
+                    data = json.loads(payload)
+                    if 'secret' in data:
+                        if privacy_lifecycle['disclosure_materials']:
+                            # Valid syntax, deliberately unrelated to the persisted seed.
+                            synthetic = 'SYNTHETICENROLLMENTCANARY'
+                            from accounts.views import _qr_svg
+                            uri = 'otpauth://totp/Synthetic?secret=' + synthetic
+                            data.update(secret=synthetic, otpauth_uri=uri, qr_svg=_qr_svg(uri))
+                        else:
+                            data.update(secret='SYNTHETIC-ENROLLMENT-CANARY', otpauth_uri='#synthetic-not-a-key', qr_svg='')
+                    if 'recovery_codes' in data:
+                        data['recovery_codes'] = ['SYNTHETIC-RECOVERY-CANARY-' + str(i) for i in range(10)]
+                    payload = json.dumps(data).encode()
+                status, headers, exc_info = captured[0]
+                headers = [(k, v) for k, v in headers if k.lower() != 'content-length']
+                if environ['PATH_INFO'] == '/api/auth/mfa/enroll/confirm':
+                    # Hold the real completed response after its transaction,
+                    # modeling an ambiguous network result without replaying it.
+                    time.sleep(privacy_lifecycle['confirm_delay_ms'] / 1000)
+                lifecycle_response(status, headers + [('Content-Length', str(len(payload)))], exc_info)
+                return [payload]
             return application(environ, lifecycle_response)
         with make_server('127.0.0.1', args.port, diagnostic_application, server_class=Server, handler_class=Quiet) as server:
             print('READY ' + json.dumps({'origin': 'http://127.0.0.1:' + str(server.server_port)}), flush=True)

@@ -318,6 +318,7 @@ class ContextTests(TestCase):
         state = self.login(); self.assertEqual(state["p"], "enrollment")
         self.assertEqual(self.client.get("/api/workspaces/").status_code, 403)
         begin = self.post("/api/auth/mfa/enroll/begin")
+        self.assertNotIn('X-JTH-Enrollment-Disclosure', begin)
         self.assertEqual(begin.status_code, 200, begin.content)
         secret = begin.json()["secret"]; key = self.client.session.session_key
         r = self.post("/api/auth/mfa/enroll/confirm", {"code": totp.totp_at(secret, time.time())})

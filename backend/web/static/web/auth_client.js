@@ -1,7 +1,11 @@
 /* Ordinary-Django authentication HTTP transport; not authentication authority.
  *
  * JTHAuthClient.createClient({timeoutMs = 15000}) exposes:
- *   request(exactPath, {method?, body?, signal?}) -> {status, data, retryAfter}
+ *   request(exactPath, {method?, body?, signal?, withEnrollmentDisclosure?: true})
+ *     -> {status, data, retryAfter, enrollmentDisclosure?}
+ * The disclosure opt-in is allowed only for enrollment begin and validates the
+ * ordinary-only header on that exact successful issuance response. Other return
+ * envelopes and all endpoint/method restrictions remain unchanged.
  *   cancel() -> Promise<void> (abort and release the active request slot)
  *   dispose() -> Promise<void> (cancel and permanently close this instance)
  * fetchImpl is an optional trusted test/integration dependency, not a URL override.
@@ -193,6 +197,11 @@
           : response.status === 403 ? 'authorization' : 'http';
         throw new AuthClientError(code, kind, response.status, retryAfter);
       }
+      if (op.disclosure && path === '/api/auth/mfa/enroll/begin') {
+        const binding = response.headers.get('X-JTH-Enrollment-Disclosure');
+        if (response.status !== 200 || typeof binding !== 'string' || !/^ed1\.[0-9a-f]{64}$/.test(binding)) throw unexpected(response.status);
+        return Object.freeze({status: response.status, data, retryAfter, enrollmentDisclosure: binding});
+      }
       return Object.freeze({status: response.status, data, retryAfter});
     }
 
@@ -217,7 +226,8 @@
       if (disposed) throw new AuthClientError('client_disposed', 'request');
       ordinary();
       if (typeof path !== 'string' || !ROUTES.has(path) || !options || typeof options !== 'object' || Array.isArray(options)
-          || Object.keys(options).some(k => !['method', 'body', 'signal'].includes(k))) throw invalid();
+          || Object.keys(options).some(k => !['method', 'body', 'signal', 'withEnrollmentDisclosure'].includes(k))) throw invalid();
+      if (options.withEnrollmentDisclosure !== undefined && (options.withEnrollmentDisclosure !== true || path !== '/api/auth/mfa/enroll/begin')) throw invalid();
       const method = options.method === undefined ? ROUTES.get(path) : options.method;
       if (method !== ROUTES.get(path) || (method === 'GET' && options.body !== undefined)) throw invalid();
       if (active) throw new AuthClientError('request_in_progress', 'busy');
@@ -233,7 +243,8 @@
           if (payload === undefined) throw invalid();
         }
       } catch (_) { throw invalid(); }
-      const op = {serial: ++serial, controller: new root.AbortController(), reason: null, status: 0, payload, reader: null};
+      const op = {serial: ++serial, controller: new root.AbortController(), reason: null, status: 0, payload, reader: null,
+        disclosure: options.withEnrollmentDisclosure === true};
       payload = undefined;
       options = undefined;
       op.done = new Promise(resolve => { op.release = resolve; });

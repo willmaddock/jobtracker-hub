@@ -1,9 +1,482 @@
 # Django migration: current status
 
+## SEC-HIST-01B — staged disclosure containment; INCONCLUSIVE — 2026-11-20
+
+Implemented within the authorized 17-path boundary, on the existing uncommitted
+18-file patch. Ordinary `/` and `/auth/existing/` delegate before enrollment issuance
+to `/auth/disclosure/`. Its initial Django GET/HEAD is non-sensitive and read-only,
+ordinary-only, never-cache and subject to the existing restrictive native CSP.
+The short-lived controller requires explicit begin, captures `ed1.` only from that
+issuance response, and reuses passive actor/phase/original-binding validation.
+Ordinary React no longer receives new setup keys or recovery-code arrays; gateway
+login/application markers and gateway session objects retain the existing flow.
+
+Confirmation conceals the key; successful confirmation permanently clears it before
+showing only that response's codes. Normal Continue requires acknowledgment, which
+does not prove a successful save. Deliberate unsaved departure explains loss and
+existing factors/administrator-assisted reset. No automatic begin, restart, code
+regeneration or POST replay occurs. Hidden visibility and navigation remain terminal;
+controller references and sensitive DOM are released, late responses cannot reopen
+them, and restored documents offer non-sensitive guidance. A fresh, explicit
+confirmation-only path supports switching to an authenticator app without retrieving
+an old key, adopting a later binding, or claiming the current attempt is the old one.
+No secret is placed in navigation URLs, browser storage or a cross-document handoff.
+These are application-state protections, not memory zeroization or a compositor fence.
+
+Fresh isolated verification (completed runs only):
+
+- Focused Django presentation/root: **61 passed**. Complete ordinary applications:
+  **1,737 run, 1,722 passed, 15 PostgreSQL-only skips**. Complete gateway suite in its
+  own gateway-configured process: **123 run, 121 passed, two PostgreSQL skips**.
+- Complete frontend JavaScript: **243 passed**. Native-auth Chromium **197 passed**,
+  SEC-HIST-01A **77 passed**, Django templates **145 passed**, gateway/security/DOCX
+  **83 passed**. The formerly interrupted native-auth run now completes, including
+  gateway refusal; its older `Failed to fetch` cause was not reproduced or established.
+- Fresh PostgreSQL 17: **110 MFA/service/HTTP/disclosure tests passed**, including all
+  three enrollment concurrency cases; **65 gateway context/lineage tests passed**,
+  including concurrency and owning-transaction rollback. Existing runtime images,
+  read-only source mounts, internal-only networks and disposable databases were used;
+  no dependency installation or real tracker data. These are not deployment/load proof.
+- Disclosure Chromium: **64 cases / 636 assertions**, **801 images**, A=91, B=0, C=34.
+  Eight additional actual background-tab logout/offline cases: **84 assertions**,
+  **97 images**, A=12, B=0, C=1. Eight main cases established actual BFCache using test-only cache-header isolation, with
+  16 restoration events including public traversals. Four separate BFCache-disabled
+  cases established different producer documents/fresh navigation: **44 assertions**,
+  **50 images**, A=7, B=0, C=0.
+- Accessibility/initialization: **88 assertions**, including keyboard, named controls,
+  focus, no secret live announcements, script/style/no-JS failure and measured actual
+  200% Chrome page zoom at 720/390/320 CSS pixels. **64 privacy images**, A=17, B=0,
+  C=4, plus 12 authorized zoom screenshots and three non-sensitive failure screenshots.
+  The full audit retains **1,027 images**, A=139, B=0, **C=39**, with no unassigned
+  screencast frames. A describes authorized pre-trigger presentation; post-trigger
+  private deliveries remain C without image-to-commit provenance. Exit 2 is explicitly
+  INCONCLUSIVE. Disposable profiles/cookie databases are removed; measurement evidence
+  and incomplete/failed-run diagnostics are retained outside the repository.
+
+An intermediate revival assertion merged a duplicate pre-cleanup event after a
+same-timestamp cleanup event. Producer sequence numbers and deduplication correct
+that diagnostic ordering; positive controls still reject genuinely later material.
+No application revival was established by it. The late-response fixture now holds
+the real committed confirmation response, rather than overriding an already captured
+fetch function. A gateway-login bootstrap regression was corrected within the ordinary
+delegation condition and the 83-check gateway suite freshly passed. Failed/partial
+runs, sandbox-blocked stub setup, and unrestricted discovery's guarded PostgreSQL
+settings/mixed gateway URL configuration are not counted as passing suites.
+
+**Security acceptance remains blocked.** Historical 40 matrix C, five ordinary C and
+the original 6,168-pixel C are unchanged, including the 32 post-terminal and ten
+post-restoration private deliveries. New C is not waived or merged into historical
+results. Dedicated documents do not guarantee zero old raster delivery. Independent
+read-only security acceptance and, if uncertainty remains, an explicit residual-risk
+decision are required before any commit recommendation. Safari/Firefox, manual
+assistive technology, physical mobile app switching/GPU/scanout, real SMTP/shared
+cache/WebAuthn and production rollout remain unverified. Ruff and whitespace checks
+pass. All ten non-overlapping baseline files, four Hugo XML hashes and protected
+branch refs are preserved. No authentication API/service, model, migration,
+dependency, CI, root routing, LOGIN_URL or gateway protocol changed in this stage.
+SEC-HIST-01C is unstarted; AUTH-02.4B remains blocked. No Git staging or commit is authorized.
+
+## SEC-HIST-01B — recovery diagnostic harness; INCONCLUSIVE — 2026-11-20
+
+This checkpoint changes only `tests/frontend/run_auth_templates.py` and this status
+file. All production files and the other sixteen files in the existing 18-file
+patch remain byte-for-byte unchanged. The accepted rendering criterion is unchanged.
+The original uninstrumented 6,168-pixel history-restoration sample remains **class C**;
+new instrumentation cannot retroactively supply its missing lifecycle/source identity.
+SEC-HIST-01B is not accepted for commit. SEC-HIST-01C is unstarted; AUTH-02.4B is blocked.
+
+The continuous receiver now writes every screencast PNG and sanitized lifecycle,
+history, network/cache and renderer/compositor event stream as events arrive. It
+retains frames outside individual assertion windows too. Assertion checkpoints and
+finally blocks save the current document's retained log, supplementing pagehide
+binding messages not delivered while frozen. Retirement-state entry and React
+unmount are distinct timestamps; capture metadata reference times and observer
+receipt times are never treated as original paint time. Recovery activation,
+acknowledgment/dismissal, cover state and restored document identity are recorded.
+
+A synthetic document/update watermark gives positive evidence of an earlier
+authorized DOM update. Content age alone is not temporal attribution. After
+concealment, A additionally requires a pre-concealment copy and no intervening
+renderer paint/commit/draw before receipt; otherwise the sample stays C. Active
+authorized presentation is recorded separately. There is no image-to-commit token.
+Class A records its inference limits; class B stops on application-level
+revival/exposure or unintended mutation, and class C is never silently accepted.
+Recovery cases save their evidence before final privacy assertions. CLI exit 2
+explicitly represents the unresolved original class C outcome. Existing ordinary
+privacy assertions outside the full-window recovery measurements remain enforced.
+The optional image-analysis acceleration uses an already installed library; the
+dependency-free decoder remains complete and was checked against captured images.
+No dependency installation or requirement change occurred.
+
+Fresh completed verification on disposable DB/media/accounts and Chromium profiles:
+
+- **64 recovery scenarios** (16 scenarios × required/optional MFA × both ordinary
+  entries), plus **four separate BFCache-disabled reload cases**: all requested
+  scenario actions completed. **33 cases were conclusive; 35 remained inconclusive**,
+  not passing privacy acceptance. There were **486 images**, including 72 received
+  before trigger and 414 afterwards. There were **143 post-trigger private-canary
+  deliveries**, **231 deliveries after terminal-state entry**, and **32 private
+  deliveries after terminal entry**. Classification retained **175 A, zero B and
+  40 C samples**. The original uninstrumented sample is an additional unresolved C.
+- **32 cases reached actual BFCache** (40 restoration events including repeat/public
+  traversals); four reload cases loaded fresh documents without BFCache. **128 images
+  were delivered after a confirmed restoration, including ten private-canary images.**
+  Earlier content identity does not establish their temporal source. No corresponding
+  React/recovery DOM revival was observed, but uncertain associations remain C.
+  Neither these classifications nor eventual concealed DOM waive the
+  original class C failure or establish universal raster safety.
+- Required `/`, required compatibility, optional `/`, and optional compatibility each
+  completed 17 cases. Active acknowledgment, deliberate dismissal, pre/post-ack
+  navigation, repeat history, same/different-account authentication, cross-tab logout,
+  expiry/revocation, delayed/stale responses, timeout/offline, dialogs/body portals,
+  modal keyboard/Escape, failed/successful confirmation and preserved enrollment
+  inputs were exercised. Passive checks left issuance, code and mail counts unchanged;
+  same-account reauthentication's explicit TOTP POST is separately accounted for.
+- The previously interrupted **ordinary privacy scenarios completed 513 assertions**.
+  Its full-window recovery measurements also preserve uncertain source attribution;
+  those cases are not declared passing on the strength of DOM retirement alone.
+  **748 screencast frames, 65 final window captures and four separate cover/no-JS
+  images** were retained. The final evidence catalog records 543 A and five C
+  private samples; these are separate from the focused matrix counts above.
+  Overall CLI outcome remains INCONCLUSIVE, not release acceptance.
+- A deliberate external in-memory harness failure propagated its assertion and
+  preserved its failed checkpoint, every screencast image, final capture, trace and
+  lifecycle evidence. This is a harness retention control, not an application failure.
+- Optional accelerated and standard-library PNG decoders agreed on three captured
+  images, including the original 6,168-pixel sample. Repository-wide Ruff and Git
+  whitespace checks passed.
+
+Partial diagnostic runs remain retained, not counted as complete verification. New
+test assumptions were corrected against existing contracts: logout is 204; already
+failed terminal guards do not restore; mandatory MFA blocks pending product reads,
+while optional mode preserves its existing authenticated-session admission. Both
+modes still withhold workspace metadata in pending `/me` responses. An initial
+classifier incorrectly applied one document's terminal cutoff to a fresh document;
+the final classifier scopes terminal state to document identity and distinguishes
+fresh authorized application UI from retired recovery disclosure. No production
+policy or previous security assertion was changed to force these tests to pass.
+An intermediate source-age-only classifier was also insufficient: old content does
+not prove an old capture. Its provisional A labels are superseded by the final
+temporal checks above; earlier raw runs and labels remain retained separately.
+
+The conditional complete release-gate rerun was **not triggered**, because material
+original attribution remains unresolved. Previous native-auth Chromium remains
+incomplete at `Failed to fetch` after 195 assertions; its cause is unverified and no
+passing-suite claim is made. The prior 1,429/1,270-of-1,733 ordinary Django runs remain
+incomplete despite `OK` output. Prior complete JS, SEC-HIST-01A, template, gateway,
+DOCX and PostgreSQL results below are historical, not newly rerun here. Production
+HMAC/atomic issuance/MFA authority, gateway protocols, root routing, LOGIN_URL,
+models, migrations, dependencies and CI are unchanged. Physical GPU/scanout, other
+browsers, manual assistive technology/200% zoom and operational deployment remain
+unverified. Full raw evidence, per-scenario counts, classifications and partial-run
+records are retained outside the repository. No stage, commit or production
+correction is authorized by this evidence checkpoint.
+
+## SEC-HIST-01B — revised rendering criterion; acceptance STOP — 2026-11-20
+
+The user explicitly accepted that an older authorized raster may arrive after a
+validation trigger. This replaces the literal zero-post-trigger-delivery criterion;
+it does not waive fresh actor/phase/original-binding validation, terminal retirement,
+BFCache protection or server authorization. No universal browser-frame guarantee or
+instantaneous remote revocation is claimed. SEC-HIST-01B remains **unaccepted and
+uncommitted**; AUTH-02.4B is blocked and SEC-HIST-01C is unstarted.
+
+The bounded correction changes six existing files: `core/frontend.py`, the shared
+React `index.html`, `web/static/web/private_history.js`, the ordinary privacy JS test,
+`run_auth_templates.py` and this status file. The original 18-file patch is retained;
+the other twelve files, four unrelated Hugo XML files and protected branches are
+unchanged. No backend enrollment/HMAC/API/authentication, routing, LOGIN_URL, schema,
+dependency, CI or gateway production-protocol correction is included.
+
+The ordinary renderer now supplies an opaque modal privacy cover using the existing
+head/style boundary. Synchronous body-child hiding/inert isolation precedes passive
+validation; head CSS hides new portals immediately. The modal top layer covers
+dialogs/portals, prevents Escape dismissal, provides non-sensitive guidance, and
+restores the original input/focus only after successful validation. Missing CSS or
+cover initialization failure retires the tree. Ordinary confirmation concealment
+is explicitly scoped so gateway confirmation retains its previous presentation.
+The two-rAF delay is a rendering opportunity, not a compositor fence.
+
+Tests were added before production changes. The permanent continuous CDP observer
+starts before validation/remote mutation, records receipt epoch/monotonic clocks
+separately from capture metadata, retains all completed ungated-window PNGs, and
+saves renderer/compositor tracing plus DOM/request/retirement events. The original
+literal criterion freshly failed: one 6,168-pixel sample arrived about 14.1 ms after
+trigger, before retirement at about 41.6 ms. Its source commit is uncertain; no frame
+was filtered to obtain acceptance. The final enrollment stress matrix completed
+24 transitions (required/optional, restart/completion, both routes, three repeats):
+801 frames across 48 active/restoration windows, including 594 authorized pre-trigger
+private samples, six post-trigger private samples of uncertain source, and no private
+samples after terminal retirement in those windows. Its 24 actual BFCache restorations
+contained 98 zero-private frames. These are subset results, not whole-checkpoint acceptance.
+
+**Blocking result:** the independent lifecycle matrix captured a synthetic recovery-code
+surface during same-account history restoration in its BFCache-targeted scenario
+(`legacy-same-account-bfcache`). Six
+frames were retained; one screencast frame contains 6,168 canary pixels and visible
+synthetic recovery material. The final compositor capture is concealed. The available
+trace does not establish whether this was an older surface or application revival;
+it is not classified as harmless. The failed sequence's actual-BFCache assertion and
+event-file write were not reached because its pixel assertion stopped first.
+Implementation stopped for security review. That
+lifecycle run has 104 passing assertions followed by this failure, with 68 frames
+across 17 completed windows; it is not a passing suite. A separate ordinary run was
+interrupted after 435 assertions; its last unfinished window has no completed evidence.
+No general proof of safe recovery-code BFCache restoration is established.
+
+Fresh final-state completed checks: privacy JS **39 passed**; complete frontend JS
+**229 passed**; focused modal Chromium **8 passed** (dialogs, portals, keyboard,
+Escape, controlled input/focus and unchanged issuance/code/mail counts); SEC-HIST-01A
+Chromium **77 passed**, 82 retained frames; template Chromium **145 passed**; gateway
+security/DOCX Chromium **83 passed**; gateway Django **123 run, 121 passed, two
+PostgreSQL skips**. Native authentication Chromium is **incomplete**: 195 assertions
+preceded a `Failed to fetch` error in the existing gateway-native refusal check.
+Two ordinary Django reruns were interrupted at 1,429 and 1,270 of 1,733 discovered
+tests; unittest's printed `OK` is not full-suite completion. The earlier complete
+ordinary run (1,733 run, 1,718 passed, 15 skips) predates the final modal/focus changes
+and is superseded. Initial display-instrumentation failures, a gateway browser
+DevTools port-file startup race, popover modal-interaction and cover-focus failures
+remain retained, separately from completed runs. Ruff and whitespace checks passed.
+
+The prior PostgreSQL/HMAC/concurrency results below are historical, not rerun here;
+server enrollment behavior was not changed by this correction. Safari, Firefox,
+manual assistive technology/200% zoom, physical GPU/scanout, physical WebAuthn, real
+SMTP/shared-cache throttling and production rollout remain unverified. Actual BFCache
+fixtures remove cache headers only in disposable tests to exercise the mechanism;
+production cache/security contracts are unchanged. Logs, raw images, traces, counts
+and the failed restoration evidence are retained outside the repository.
+
+## SEC-HIST-01B — enrollment-attempt disclosure binding — 2026-11-20
+
+Implemented but uncommitted on `feature/django-templates-uiux`, from
+`18d0115490c449c88da2320337fce3954655e1ed`. This separately authorized extension
+supersedes the ten-file 1,040/29 phase-only patch for final acceptance; the prior
+phase correction and its historical evidence remain below. The combined boundary
+is now 18 existing files, with no model/schema/migration, dependency, CI, production
+configuration, root routing or LOGIN_URL change. Django templates remain the hosted
+architecture; React/FastAPI remains the functional reference and fallback.
+
+An unconfirmed device is not an attempt identity: another session can replace its
+seed without changing device ID, creation time or generic authentication phase.
+Required enrollment can later become verification-required; optional enrollment
+can stay verified even after completion. Pre-fix Django/JavaScript tests failed on
+missing issuance binding, and actual required/optional two-session Chromium tests
+retained the synthetic key and painted private-canary pixels after restart.
+
+`accounts.mfa` now captures a purpose-specific salted-HMAC/SHA-256 inside the same
+atomic operation that persists and returns the seed. Canonical JSON contains
+`[1, actor_id, device_id, server_session_identity, exact_secret_encrypted]`; the
+purpose is `jobtracker.enrollment-disclosure.v1`, with the existing SECRET_KEY and
+explicit SHA-256, and the opaque format is `ed1.` plus 64 lowercase hex characters.
+No raw input is exposed. The legacy two-value begin interface is retained.
+An ordinary eligible begin response adds only `X-JTH-Enrollment-Disclosure`;
+JSON bodies/statuses, CSRF, throttling and gateway context headers are unchanged.
+Gateway begin responses omit this ordinary-only header.
+
+Initial creation uses the existing unique user/device constraint with savepoint
+handling and a locked re-read; restarts and confirmation serialize on the device.
+SQLite reserves its write transaction with a same-value device update before the
+read, including the missing-row case. It does not assume SELECT FOR UPDATE works
+on SQLite and does not add a User lock or alter gateway lineage lock ordering.
+SQLite contention may reject an operation without successful issuance; no POST
+is replayed. Gateway outer transactions still own device/session/lineage commit.
+
+The existing inert HTML schema is now v2 with `enrollment_disclosure_binding` as an
+opaque string or null. The read-only projection requires consistent actor/session
+and phase, no pending marker, and a valid current unconfirmed/unlocked device.
+It rejects corrupt ciphertext and does not mutate devices, sessions, codes or mail.
+General optional-MFA application admission is preserved; an invalid authentication
+projection does not grant sensitive enrollment disclosure. Existing optional sessions
+without a trustworthy verified projection need a supported fresh authentication
+before the enhanced consumer can display setup; their API policy is unchanged.
+
+Both ordinary React enrollment consumers obtain their expected binding exclusively
+from their own successful begin response through an endpoint-specific opt-in in the
+central API client. It enforces exact endpoint/method/response URL, manual redirects,
+header shape and existing stale-response/CSRF/no-replay behavior. Passive HTML can
+compare but never supply/adopt an initial binding. Enrollment checks require equality
+plus actor/phase consistency. Replacement, completion, reset, mismatch or malformed
+state terminally conceals/unmounts once; late replies and BFCache cannot revive it.
+
+Confirmation has an explicit concealed state that cancels stale check generations.
+A failed confirmation can reveal the original key only after fresh original-binding
+validation. Successful confirmation clears the setup material and separately checks
+verified identity/application admission before showing the returned recovery codes.
+Recovery acknowledgment remains independent of enrollment binding. Validation never
+restarts setup, reissues/consumes codes, sends mail or manufactures verification.
+
+Fresh verification uses disposable SQLite/media/mail/accounts and Chromium profiles;
+PostgreSQL uses an existing runtime image, a read-only source mount and a temporary
+PostgreSQL 17 container with no user-data volumes or dependency installation:
+
+- Focused SQLite MFA/login/presentation/root: **112 run, 110 passed, two PostgreSQL skips**.
+- Complete ordinary Django: **1,733 run, 1,718 passed, 15 PostgreSQL-only skips**.
+  An earlier successful 1,731-test run preceded the last two HTTP regressions; the
+  complete rerun includes them.
+- Complete gateway Django: **123 run, 121 passed, two PostgreSQL skips**.
+- PostgreSQL MFA/service/HTTP: **25 passed**; strengthened forced-insert collision,
+  concurrent restart and confirmation races: **three passed**. Gateway context/lineage:
+  **64 passed**, plus the new begin/confirm owning-transaction rollback test **passed**.
+- Final SQLite service-only rerun after the PostgreSQL collision-test refinement:
+  **22 run, 20 passed, two PostgreSQL skips**.
+- Complete frontend JavaScript: **224 passed**.
+- Ordinary React privacy Chromium: **197 passed**. **25 sequences, 86 screencast frames
+  plus 25 compositor captures**, zero canary pixels in that measured interval. Four
+  independent-session restart/completion cases preserve zero callbacks when valid,
+  retire exactly once when invalid, and exercise actual BFCache. Failed confirmation
+  preserves the validated original key. Passive checks leave issuance/code/mail counts unchanged.
+  A final artifact-only four-case run passed **58 assertions** and retained all eight
+  final compositor PNGs: 35 screencast frames plus eight compositor captures, zero pixels.
+- SEC-HIST-01A privacy Chromium: **77 passed**, 19 sequences, 61 screencast frames plus
+  19 compositor captures, zero canary pixels. Native auth Chromium: **197 passed**;
+  template Chromium: **145 passed**; gateway security/DOCX Chromium: **83 passed**.
+- Repository-wide Ruff and whitespace checks: **passed**.
+
+Pre-fix required/optional captures each contained three private-pixel samples.
+Failed/partial runs remain retained and are not counted as acceptance: sandboxed
+browser fixtures could not bind sockets; initial isolated-context setup used the
+wrong CDP connection; sandboxed gateway stub setup failed, leaving subsequent test
+transaction failures (full socket-enabled rerun passed). A native-auth run failed
+fetching gateway refusal routes from a JSON document; the harness now evaluates the
+same nine unchanged 404 assertions from its existing public HTML fixture, and its
+full rerun passed. No gateway assertion was removed or weakened.
+
+An early active-check screencast run captured a private raster while transition
+into concealment was still in progress. That failure is retained (one sample), not
+classified as proven harmless or erased. Final active-check capture uses a test-only
+response barrier: the guard's existing two-rAF concealed paint precedes its GET;
+recording starts while that GET is pending, before its reply is released, and includes
+rejection plus compositor output. No recorded frame is filtered and no timeout is
+increased. Separate history captures measure actual restoration frames. These results
+do not claim instantaneous removal of the previously painted raster before the next
+paint. Exact logs, failures, frames, snapshots and final patch are outside the repository.
+The temporary PostgreSQL container has been stopped and removed.
+
+Rollout/privacy limits: server-key rotation or seed re-encryption invalidates the
+binding; old/unbound pages and mixed workers missing the header fail closed and may
+need deliberate setup restart. Previously opened pre-fix documents cannot acquire
+protection retroactively. No new enrollment TTL was introduced. Silent revocation
+retains the nominal 15-second cadence plus five-second request deadline, potentially
+extended by suspension. Active checks cover content before a fresh request; this
+is not instantaneous erasure of the already-painted surface before its next paint.
+Direct JSON/standalone viewer privacy, Safari, Firefox, actual 200% zoom/manual
+assistive technology, real SMTP/shared-cache throttling, physical WebAuthn and
+production rollout remain outside acceptance. Isolated PostgreSQL tests do not
+establish production load/TLS/storage/deployment acceptance. Legacy pytest was not
+rerun. SEC-HIST-01C is unstarted; AUTH-02.4B remains blocked. No commit is authorized.
+
+
+## SEC-HIST-01B — ordinary legacy/compatibility privacy, phase correction — 2026-11-19
+
+Implemented and uncommitted on `feature/django-templates-uiux`, from
+`18d0115490c449c88da2320337fce3954655e1ed`. The original ten-file patch was staged for a
+conditional commit at **665 insertions/25 deletions**. Final acceptance identified an
+ambiguous-session defect and stopped that commit. The ten files were explicitly unstaged
+without discarding changes; the revised patch remains unstaged pending separate review and
+commit authorization. Exactly ten existing files comprise the combined checkpoint; no new
+repository files. Django templates remain the hosted-product architecture; React/FastAPI
+remains the reference and fallback. AUTH-02.4B is blocked; SEC-HIST-01C is unstarted.
+
+The defect: A required enrollment, then B's accepted password established pending MFA while
+A remained Django's authenticated identity. `/api/auth/me` still returned 200/A, but the
+existing `project_auth_state()` reported invalid. Identity-only validation accepted this
+unsafe enrollment display. The correction does not change that server authentication policy;
+it rejects the inconsistent presentation. Before production changes, new Django/JavaScript
+tests failed and a real Chromium run reproduced A's retained enrollment display with B's
+pending attempt and invalid native presentation. Previous verification did not cover this case.
+
+`core.frontend` now reuses the existing AUTH-01.2 read-only `project_auth_state()` and
+SEC-AUTH-02 response selector in ordinary HTML rendering. An inert JSON element records the
+resolved authenticated actor, current projection and existing application admission from
+one request. Pending actors never become authenticated actors. Any pending marker blocks
+the application-admission presentation hint; expired/malformed/contradictory markers remain untouched. Restricted
+states do not query workspace records. Existing optional-MFA application admission is retained
+without inventing an MFA-verified marker, including optional unenrolled/unverified sessions
+that AUTH-01.2 intentionally does not label verified. Only the admission-compatible display
+can use that exception; recovery material requires an actual verified projection.
+
+The guard fetches the existing passive `/auth/existing/` HTML with same-origin credentials,
+no-store and manual redirect handling. There is no new route or authentication API payload.
+It does not infer phase from a redirect, trust an initial cached projection, run returned
+scripts, mount React, or combine identity and phase from separate server requests. It reads
+only a bounded inert metadata prefix, cancels the unused body and rejects missing, malformed,
+unknown, inconsistent, redirected or wrong-origin/representation responses. This is negative
+presentation validation, never authentication or application authorization; existing APIs,
+MFA/session middleware, CSRF and ownership rules remain authoritative.
+
+Ordinary root and compatibility content are concealed by default before React/CDN scripts.
+An unavailable privacy script or JavaScript leaves generic native guidance. Early ordinary
+navigation/beforeunload, visibility/pagehide and invalidation protect the whole body, including
+portals. Terminal retirement conceals first, unmounts React and runs its callback once; no
+same-account validation or late reply can restore that retired tree. Fresh history navigation
+also blocks automatic enrollment-capable React mounting until deliberate continuation.
+
+Active validation now covers private content and waits for a concealed paint before issuing
+the read-only request. A fresh positive result can restore only the still-live same-generation
+tree; invalidation retires it permanently. Focus is restored only if the user did not move it.
+This closes a rendered-frame timing gap caught during the correction run. Deliberate setup is
+validated before and after the existing begin request; code disclosure is validated after
+confirmation in verified recovery mode. Mode changes cancel prior checks, avoiding stale
+phase replies. Validation never begins enrollment, generates/consumes codes, sends email,
+replays a mutation or manufactures verification. Existing issuance and acknowledgment remain.
+
+Storage/BroadcastChannel messages only invalidate; successful ordinary logout publishes a
+hint after the existing POST. Actor-checked workspace hash navigation and the validated native
+return link remain supported. Checks are single-flight every 15 seconds, with a five-second
+deadline including paint/stream work: nominal detection within 20 seconds on a responsive
+visible tab; suspension can extend it. The latest real timer test observed 14.66 seconds.
+
+Fresh narrow-correction verification, using isolated SQLite/media, disposable accounts,
+locmem mail, synthetic nonusable displayed keys/codes and temporary Chromium profiles:
+
+- Focused Django phase/privacy/root/compatibility tests: **65 passed**.
+- Complete ordinary Django: **1,722 run; 1,709 passed, 13 PostgreSQL-only skips**.
+- Complete gateway Django: **122 run; 120 passed, two PostgreSQL-only skips**.
+- Complete frontend JavaScript: **219 passed**, including **31 privacy guard tests**.
+- Ordinary React Chromium: **139 passed**; **17 rendered-history/invalidation sequences**,
+  **52 screencast frames plus 17 compositor images**, zero private-canary pixels. Conflicting
+  pending enrollment and recovery exercise actual BFCache; existing root/compatibility and
+  same-account history cases remain. Six new phase cases cover same/background-tab switching,
+  expired, malformed and contradictory state. Valid checks invoke no retirement; invalidation
+  invokes exactly one. Server code/mail counts do not change during read-only validation.
+- SEC-HIST-01A native/admin/browsable Chromium: **77 passed**; **19 sequences, 57 screencast
+  frames plus 19 compositor images**, zero private-canary pixels.
+- Native authentication Chromium: **197 passed**; template Chromium: **145 passed**;
+  gateway security/DOCX Chromium: **83 passed**.
+- Repository-wide Ruff and whitespace/inventory checks: **passed**.
+
+These are new correction results, not the original 59/210/74 counts. Failed/partial runs are
+retained as evidence and excluded from pass counts. The native-auth harness now waits for
+its real return link to be visible/non-inert after validation, without increasing a timeout
+or weakening an assertion. An intermediate gateway-browser run failed a temporary-visibility assertion while its
+session was already terminal; its full unchanged rerun passed 83. No gateway code or test assertion was edited; that timing-sensitive observation
+is retained rather than classified as a confirmed environment fault. Earlier 01B evidence
+also records the optional-before-required fixture error, read-only workspace-navigation fix,
+and pre-departure BFCache correction. Exact snapshot hashes, failed evidence, final frames,
+screenshots, logs and the combined patch are retained outside the repository.
+
+The native 01A guard implementation is unchanged apart from its earlier ordinary-legacy
+entry dispatch. Native/admin/browsable default concealment and API cache/Vary contracts,
+SEC-AUTH-01/02, SEC-PROV-01, gateway actor/phase/context/lineage, Pipeline ownership/business
+rules, DOCX sandboxing, root routing and LOGIN_URL remain unchanged. No authentication service,
+API, middleware, auth_state module, model, migration, dependency, CI or production-setting edit.
+No real tracker data, SMTP/OAuth operation or deployment secret was accessed. Both protected
+refs and all four unrelated untracked Hugo XML hashes remain unchanged; the index is empty.
+
+Limits remain: direct JSON/standalone viewer first-frame privacy is not universal; pre-fix
+open documents lack the guard; silent revocation is not instantaneous. Live checks briefly
+cover content, while retirement discards transient inputs and one-time displays. Safari,
+Firefox, manual assistive technology/actual 200% zoom, PostgreSQL concurrency, real SMTP/shared
+cache throttling, physical WebAuthn and production rollout remain unverified. Legacy pytest
+was not rerun. SEC-HIST-01C gateway-native privacy, AUTH-02.4B cutover, SMTP response
+normalization and the separate gateway tracker-context safeguard are outside this checkpoint.
+No revised staging, commit, push, merge, rebase, branch switch or later implementation follows.
+
 ## SEC-HIST-01A — ordinary native document privacy and private API cache policy — 2026-11-19
 
-Implemented, uncommitted and awaiting review on `feature/django-templates-uiux` from
-`17373324104460aa1a784827a2b073e86a601e9c`. All earlier UI/AUTH/security checkpoints remain
+Committed at `18d0115490c449c88da2320337fce3954655e1ed` on `feature/django-templates-uiux`,
+with parent `17373324104460aa1a784827a2b073e86a601e9c`. Evidence below describes the 01A
+checkpoint; the ordinary legacy extension is recorded above. All earlier checkpoints remain
 committed ancestors. Django templates remain the hosted-product direction; React/FastAPI
 remains the functional reference and fallback. AUTH-02.4B remains blocked: this is only 01A,
 not complete SEC-HIST-01 remediation or root-cutover approval.
@@ -3407,3 +3880,451 @@ was documentation only and added no fresh test or operational evidence.
 Workspace Scoping Core now implements the backend-only subset described in §7,
 with fresh automated verification in §2. All operational cutover/retirement gates
 remain open.
+
+
+## UI-04A — Read-only application detail and navigation — 2026-11-22
+
+Implemented within the separately authorized eleven-file boundary on
+`feature/django-templates-uiux`, preserving HEAD
+`18d0115490c449c88da2320337fce3954655e1ed`. Uncommitted; no subsequent UI stage started.
+
+- Added GET/HEAD `web:application-detail` at
+  `/app/w/<workspace_id>/applications/<application_id>/`. Existing login/MFA guards,
+  owned-workspace lookup and live application scoping control access. Foreign,
+  missing, trashed and non-application child records receive a non-disclosing 404.
+  A record moved to Trash between lookup and projection also receives that 404.
+- Reused `core.services.load_applications`, Pipeline activity-label helpers,
+  `PipelineQuery`, the existing shell and status component. Full detail shows
+  existing overview fields, notes and all status-history entries; the Pipeline
+  continues using its existing recent-history query and unchanged action forms.
+- Shared summary, breadcrumbs and List/Kanban detail links preserve encoded search,
+  repeated statuses, sort, archive inclusion and authorized application selection.
+  A supplied selection cannot override the owned application identified by the route.
+  Empty metadata/notes/history and unavailable-record states are explicit.
+- Read-only detail offers no application mutations or document delivery. Existing
+  authentication continuation allowlists remain unchanged: return directly to the
+  new detail route after signing in is not added by this checkpoint.
+
+Newly executed verification with isolated SQLite databases/media and short-lived
+loopback fixtures; the retired evaluation and its credentials were not used:
+
+- Focused detail/existing shell/Pipeline: **79 passed** (included in the full suite).
+- Complete ordinary Django applications: **1,752 run; 1,737 passed; 15 PostgreSQL-only
+  skips**. Separate gateway-configured Django process: **123 run; 121 passed; 2
+  PostgreSQL-only skips**.
+- Complete frontend JavaScript: **268 passed**. Template Chromium: **181 passed**,
+  including **36 UI-04A checks**. Gateway/session/DOCX Chromium: **83 passed**.
+- Browser checks cover keyboard links/focus/Escape, workspace isolation, encoded
+  query round trips, missing/archived/empty states, no domain mutations, MFA
+  admission and no-JavaScript concealment. Light/dark screenshots and 390/320 CSS
+  pixel layouts were inspected. Actual 200% browser zoom was measured at
+  720/390/320 CSS pixels. Ruff and `git diff --check` pass.
+- Initial browser runs caught new Kanban-link overflow and an inherited test's
+  workspace setup mismatch; both were corrected within scope. Screenshot review
+  also caught narrow breadcrumb overlap; a geometric regression now covers it.
+  Final complete Chromium run passes all existing and new assertions.
+
+Screenshots, browser results and the checkpoint baseline are retained under
+`/private/tmp/jth-ui04a-fpdqbezt/`. No persistent evaluation environment was created.
+Safari/Firefox, manual screen-reader use, physical mobile devices and PostgreSQL
+runtime/concurrency were not newly verified. The native-auth privacy raster matrix
+was not rerun; its unresolved class C observations are not reclassified by UI checks.
+
+The pre-existing security implementation remains intact; this entry is appended
+after its original document contents. SEC-HIST-01B remains **INCONCLUSIVE**;
+A1 effective, A2 **PENDING**, SEC-HIST-01C unstarted, AUTH-02.4B blocked.
+No authentication/security API, gateway source/protocol, models, migration files,
+dependencies, CI, root routing or LOGIN_URL was changed. No staging, commit,
+push or deployment is authorized by this implementation.
+
+## UI-04B — Native application creation — 2026-11-22
+
+Implemented within the approved frontend scope, uncommitted on
+`feature/django-templates-uiux`; HEAD remains
+`18d0115490c449c88da2320337fce3954655e1ed`. Existing UI-04A and security work preserved.
+
+- Added `web:application-create` at `/app/w/<workspace_id>/applications/new/`,
+  a native HTML form linked from Pipeline. Company is required; job title,
+  existing initial-status choices and owned live category are optional. Section
+  is fixed to Applications; dates, notes, document delivery and editing are not added.
+- `ApplicationCreationForm` delegates semantic field validation to the existing
+  `ApplicationCreateSerializer`. The HTML view delegates to `request_creation`,
+  retaining its HTTP key/challenge validation and transactional `create_attempt`
+  authority. No creation service, schema, derivation or idempotency contract changed.
+- Each form has a random request reference. Repeated submissions and deliberate
+  reconciliation retain it. Duplicate matches are server-supplied, never merged;
+  explicit separate-application confirmation consumes the existing revision-bound
+  challenge. Expired/stale challenges require deliberate fresh review. Changed
+  intent under a used reference is rejected; no automatic retry or key replacement.
+- Existing login/MFA middleware, owned-workspace lookup, CSRF and gateway form
+  binding remain in force. Fields cannot override route scope. GET/HEAD allocate
+  no records; success/replay uses a 303 to UI-04A. Unavailable prior results do not
+  allocate a replacement. Return and candidate links preserve encoded filters.
+- Field-level errors have associated descriptions, invalid-state semantics and
+  keyboard links; an error summary receives focus. The existing light/dark shell
+  supports narrow layouts and measured 200% browser zoom.
+
+Verification used isolated SQLite databases/media, fictional users and temporary
+loopback browser fixtures only; no original tracker or retired evaluation data:
+
+- Focused creation/detail/Pipeline plus existing creation contracts: **120 passed**,
+  including **22 new Django tests**.
+- Complete ordinary Django: **1,774 run, 1,759 passed, 15 PostgreSQL-only skips**.
+- Separate gateway-configured Django: **123 run, 121 passed, 2 PostgreSQL-only skips**.
+- Frontend JavaScript: **268 passed**. Template Chromium: **211 passed**, including
+  **30 new UI-04B checks** and all 181 pre-existing checks. Gateway/session/DOCX
+  Chromium: **83 passed**. Ruff and `git diff --check` pass.
+- An initial sandboxed gateway run could not bind its stub and is not passing
+  evidence; the complete loopback-enabled rerun passed. An earlier ordinary run
+  overlapped a return-context/template edit and reported six missing-context
+  errors; it is superseded by the frozen-source run above. Focused and browser
+  assertions were preserved. Early fixture/adapter failures were corrected by
+  using supported category sections and the existing HTTP-level creation validator.
+
+A durable, private pre-implementation checkpoint contains all 580 starting source
+files and 37 changed paths, tracked/combined diffs and SHA-256 manifests, independently
+read back under `JobTracker Hub Private Backups/UI04B-DEVELOPMENT-CHECKPOINT-2026-11-22-3ea4a0e3fbf0`.
+Fresh test logs, screenshots and the UI-only diff are under `/private/tmp/jth-ui04b/`.
+The original development database was not changed. No persistent evaluation was created.
+
+PostgreSQL concurrency, Safari/Firefox, manual screen-reader/physical-device use and
+production deployment are not newly verified. Authentication return allowlists,
+unsaved-draft persistence and privacy raster acceptance are not expanded. Existing
+class C observations remain unresolved: SEC-HIST-01B **INCONCLUSIVE**, A1 effective,
+A2 **PENDING**, SEC-HIST-01C unstarted, AUTH-02.4B blocked. No subsequent milestone,
+staging, commit, push, Docker action or deployment was performed.
+
+## UI-04C.1 — Backend application edit concurrency — 2026-11-22
+
+Implemented the separately approved backend prerequisite, uncommitted on
+`feature/django-templates-uiux`; HEAD remains
+`18d0115490c449c88da2320337fce3954655e1ed`. No UI-04C form or editing template added.
+
+- Migration `applications.0011_application_edit_revision` adds only a monotonic
+  `edit_revision`, initially zero for existing rows. Populated SQLite and PostgreSQL
+  upgrades preserve all prior business data/history. Original development DB untouched.
+- Application API reads expose the read-only counter. Single override and Pipeline
+  actions enforce an optional explicit `expected_revision`. Bulk overrides support
+  an exact per-target `expected_revisions` map; stale bulk writes roll back entirely.
+- The required-version `edit_overrides` entry point is reserved for native editing.
+  Inside the existing write transaction, conditional SQL claims ID + expected
+  revision without advancing a no-op. Material saves increment with a matched F
+  update; stale requests return **409 stale_revision** without committed changes.
+- Shared model-save maintenance covers API/Pipeline/bulk, admin parent and inline
+  saves, direct Override removal and automatic derivation. Covered override and
+  automatic application fields, no-op rules and existing writer responsibilities
+  are documented in [Application edit revisions](DJANGO_APPLICATION_EDIT_CONCURRENCY.md).
+  Category and lifecycle revisions remain independent. Creation rules, status
+  choices, reset/clearing semantics, derivation and history authority remain intact.
+- Unversioned clients retain last-write-wins behavior but invalidate older guarded
+  forms. No automatic retry, adoption of a new version or override replay guarantee
+  was added. SQLite can retain its existing 503 contention response.
+
+Fresh verification against the frozen implementation, using disposable databases,
+media, fictional accounts and loopback browser fixtures only:
+
+- Focused revision/migration checks: **25 run; 24 passed; 1 PostgreSQL-only skip**.
+- Complete ordinary SQLite Django: **1,795 run; 1,779 passed; 16 PostgreSQL-only skips**. Separate gateway SQLite:
+  **123 run; 121 passed; 2 PostgreSQL-only skips**.
+- Private socket-only PostgreSQL 17.11 guarded harness: **125 passed**, including
+  populated PostgreSQL upgrade, a two-connection edit race (one 200, one 409), existing
+  creation/derivation/category/lifecycle checks and lifecycle races. That suite also
+  runs one explicitly separate SQLite-alias upgrade fixture. Application migration
+  drift check passed. All owned clusters were identity-verified, stopped and removed;
+  no Docker resources or pre-existing database services were changed.
+- JavaScript **268 passed**; template Chromium **211 passed**; gateway/session/DOCX
+  Chromium **83 passed**. UI-04A and UI-04B regressions remain enabled. Ruff and
+  `git diff --check` pass. No privacy-raster acceptance is implied by browser regressions.
+- The initial full run found four historical SELECT-star migration comparisons
+  rejecting the added column. Those tests now explicitly check its zero default and
+  still compare every original column/row exactly; no business/security assertions
+  were removed. The completed corrected full run is the evidence above.
+
+The existing durable UI-04C preimplementation checkpoint (584 source files, 590
+payloads) was independently reverified before modifications. Its files, the 27-file
+security implementation and UI-04A/B sources remain preserved; this entry is appended
+after their original status text. Evidence and the checkpoint-only diff are retained
+under `/private/tmp/jth-ui04c1/`.
+
+Native editing may proceed only with separate authorization and the required-version
+service; unversioned legacy/admin saves remain a documented compatibility limitation.
+Unsupported raw SQL/QuerySet business writes must not bypass revision maintenance.
+Production deployment, Safari/Firefox, physical devices, manual assistive technology
+and the unresolved compositor/privacy gate are not newly validated. SEC-HIST-01B
+remains **INCONCLUSIVE**, A1 effective, A2 **PENDING**, SEC-HIST-01C unstarted and
+AUTH-02.4B blocked. No staging, commit, push, deployment or subsequent milestone.
+
+
+## UI-04C.2 — Native application editing — 2026-11-22
+
+Implemented under explicit authorization on `feature/django-templates-uiux`, HEAD
+`18d0115490c449c88da2320337fce3954655e1ed`; uncommitted. Full-suite verification
+remains blocked by the SQLite concurrency result below; acceptance is not claimed.
+A new durable private
+post-UI-04C.1 checkpoint preserves 589 source files and 57 changed paths. All 595
+backup payloads and source hashes were independently read back and verified.
+
+- Added `web:application-edit` at `/app/w/<workspace_id>/applications/<application_id>/edit/`,
+  a shared-shell form/view/template and a contextual link from UI-04A detail.
+- Exposes existing notes, next-action text/date, manual/automatic status and
+  manual/clear/automatic application-date semantics. Company/title, category,
+  archive/snooze/activity/lifecycle and destructive controls remain excluded.
+  Existing serializers, override-field computation, projection and
+  `applications.editing.edit_overrides` remain authoritative; every Save supplies
+  the loaded revision. No backend/model/migration/policy changes or new write API.
+- Validation retains submitted values and revision with linked field errors.
+  ISO date text inputs retain malformed values for correction. Textarea line-ending
+  differences are compared without rewriting untouched stored notes.
+- Stale Save returns **409 stale_revision**, preserves the draft/original revision
+  and shows current scoped saved information inline. Review is read-only. Explicit
+  acknowledgment prepares a fresh revision without saving; a separate Save is
+  required and can still conflict. No automatic merge, adoption, retry or replay.
+  SQLite uncertain outcomes return 503 with review instead of automatic resubmission.
+- Existing login/MFA, scoped ownership, CSRF, no-store/private-page enforcement and
+  escaping remain in force. Foreign/missing/trashed/inaccessible records return 404.
+  Successful Save uses 303 to detail with List/Kanban query context preserved.
+
+Fresh disposable-fixture verification in this checkpoint:
+
+- Native/focused Django: **140 passed**, including **20 new edit tests**.
+- Two complete ordinary SQLite runs each reported **1,815 run; 1,798 passed; 16
+  PostgreSQL-only skips; 1 failure** in the existing UI-04C.1 two-connection race:
+  both requests returned contention 503 rather than the required one 200. An unchanged
+  isolated recheck passed. The repeated full-suite failure remains unresolved; its
+  cause and any relationship to suite ordering/load are not established. No assertion
+  or backend was changed, and neither full run is represented as passing. A separate
+  bounded concurrency investigation is needed before a clean full-suite claim.
+- Separate gateway SQLite: **123 run; 121 passed; 2 PostgreSQL-only skips**.
+- Guarded private socket-only PostgreSQL 17.11: **160 run; 159 passed; 1 SQLite-only
+  synthetic-lock skip**, including revision races, populated upgrade and existing
+  creation/derivation/category/lifecycle regressions. One separate SQLite-alias
+  migration fixture is explicit. The SQLite-specific UI-04B native-page module was
+  not selected for PostgreSQL; it remains covered by complete SQLite and Chromium.
+  Application migration drift passed; all owned clusters were stopped/removed.
+- JavaScript **268 passed**; template Chromium **240 passed** (29 new checks plus all
+  211 previous checks); gateway/session/DOCX Chromium **83 passed**. Themes, keyboard,
+  field/error association, escaping, 320/390-pixel layouts and actual 200% zoom passed.
+  Ruff and `git diff --check` passed. Earlier interrupted/development failures are
+  retained as such under `/private/tmp/jth-ui04c2/`, not counted as completed passes.
+
+The existing privacy guard is unchanged: hiding/restoring a page, tab switching,
+reload or browser history can discard an unsaved draft. Retention is within the
+current response/page only; the form warns explicitly. Two-editor Chromium coverage
+uses a second loaded editor's background API write while the visible native draft
+remains foreground; it does not establish manual tab-switch draft persistence or
+privacy-raster acceptance. No persistent drafts/autosave were introduced.
+
+Original database hash/mtime, all source outside this checkpoint, 26 security
+code/test-file hashes and all preceding status text remain unchanged. UI-04A/B/C.1,
+protected branches, empty index and historical backups remain preserved. No real
+records, Docker resources or persistent evaluation environment were used. Safari,
+Firefox, manual screen-reader, full legacy pytest, production deployment and the
+unresolved compositor gate were not newly verified. SEC-HIST-01B remains
+**INCONCLUSIVE**, A1 effective, A2 **PENDING**, SEC-HIST-01C unstarted and AUTH-02.4B
+blocked. No staging, commit, push, deployment or subsequent milestone.
+
+
+## UI-04C.2B — SQLite concurrency contract correction — 2026-11-22
+
+Explicit owner decision accepts Classification C from UI-04C.2A: SQLite shared-cache
+admission may reject both simultaneous writers with **503 lifecycle_busy**, provided
+neither commits. This is a verified limitation; PostgreSQL progress/safety guarantees
+and production readiness/security decisions are unchanged. Scope is exactly the
+revision test file, concurrency contract and this appended status entry; no backend,
+transaction, lock, retry, timeout, setting, model or migration implementation changed.
+
+- Corrected the SQLite race to accept only unordered 200/409, 200/503 or 503/503.
+  A 409 must be `stale_revision` backed by the existing exception. A 503 must be
+  `lifecycle_busy` backed by a real SQLite BUSY/LOCKED error at workspace admission;
+  shared-cache errors must be extended code 262. Arbitrary statuses/errors fail.
+- Assert at most one winner, exact winning notes/default override values, exactly
+  one revision advance for that notes-only write, no unrelated Application changes,
+  unchanged history/category/lifecycle/data digests and mutation-free stale rejection.
+  Two busy rejections must leave the entire relevant state unchanged. A real retained
+  shared-cache read lock exercises that branch without sleeps or synthetic responses.
+- PostgreSQL still requires exactly **200 + 409**, with the same database invariants.
+  Existing 19 test methods remain; three new tests add deterministic two-busy rollback,
+  material edit/history/revision rollback and file-backed SQLite coverage.
+- The file-backed wrapper runs five checks in an isolated child: concurrent revisions,
+  successful/stale writes, conditional/no-op revision behavior, material rollback and
+  status/date/history behavior. It changes only the private TEST filename, preserving
+  Django TEST defaults, DB timeouts and transaction settings. All owned file databases
+  are destroyed. Passing file-backed races do not imply unconditional writer progress.
+- The concurrency document now distinguishes admission busy from stale comparison,
+  records SQLite shared-cache locking/code 262 and preserves explicit reconciliation:
+  override writes have no request-intent replay guarantee or automatic retry.
+
+Fresh verification against frozen test/source content, with disposable fixtures only:
+
+- Final focused Django: **149 passed**. Initial development selection: **22 passed**.
+- Complete ordinary SQLite, **two successful runs**: each **1,818 run; 1,802 passed;
+  16 PostgreSQL-only skips**. No assertions were suppressed or timeouts increased.
+- Guarded private socket-only PostgreSQL 17.11: **163 run; 161 passed; 2 SQLite-only
+  skips** (native lock fault injection and shared-cache lock case). Its strict race
+  executed. The file-backed wrapper explicitly uses a separate SQLite child even in
+  this PG selection. Populated upgrade, existing service/lifecycle races and application
+  migration-drift checks passed. The owned successful cluster was stopped and removed.
+- Gateway Django: **123 run; 121 passed; 2 PostgreSQL-only skips**. JavaScript **268
+  passed**; Django-template Chromium **240 passed**; gateway/session/DOCX Chromium
+  **83 passed**. Ruff and tracked/untracked whitespace checks passed.
+- Initial sandbox attempts are retained as failures, not passes: PostgreSQL initdb
+  was denied shared-memory allocation; template browser fixture bind was denied;
+  gateway class setup was denied its loopback stub listener and reported **105 run,
+  4 failures, 1 error, 2 skips**, including subsequent transaction assertions. The
+  unchanged permission-enabled runs above passed. No source repair or security
+  relaxation was used. No runs were intentionally interrupted in this checkpoint.
+
+The independently verified durable post-UI-04C.2A checkpoint retains **593 source
+files / 599 payloads**. All source outside these three paths, original DB hash/mtime,
+security code, prior status text, existing UI-04A/B/C implementations, protected
+branches and empty staging index remain preserved. Evidence and the checkpoint-only
+diff are under `/private/tmp/jth-ui04c2b/`. No original DB, Docker resource or persistent
+evaluation environment was used.
+
+The earlier UI-04C.2 SQLite acceptance blocker is resolved under the explicit owner
+contract; UI-04C.2 is eligible for final milestone acceptance within its approved
+scope. This does not itself record owner acceptance, a Git checkpoint, deployment
+or privacy-risk acceptance. Existing draft-loss-on-hide/history behavior remains.
+Safari, Firefox, manual screen readers, full legacy pytest and compositor/raster
+privacy acceptance were not newly verified. SEC-HIST-01B remains **INCONCLUSIVE**,
+A1 effective, A2 **PENDING**, SEC-HIST-01C unstarted and AUTH-02.4B blocked. No staging,
+commit, push, deployment or subsequent frontend milestone.
+
+
+## UI-05A — Native read-only follow-ups and attention — 2026-11-22
+
+UI-04C.2 accepted by the owner following UI-04C.2B. UI-05A implemented under explicit
+bounded authorization on `feature/django-templates-uiux`, HEAD
+`18d0115490c449c88da2320337fce3954655e1ed`; uncommitted. Before edits, a new durable
+private checkpoint preserved all **593 source files / 61 changed paths / 599 payloads**,
+with independent SHA-256 readback, reconstructed inventory and private permissions.
+
+- Added GET/HEAD-only `web:attention` at `/app/w/<workspace_id>/attention/`, using
+  the existing shell, status component, activity labels and normalized query helpers.
+  The supported Needs Attention sidebar link, breadcrumb and workspace switching are
+  enabled. Other planned sidebar destinations remain unavailable.
+- `core.services.load_applications` and `needs_attention` own all membership, due,
+  stale, snooze and workspace-calendar-day decisions. Native scope is live records
+  in the owned Applications section, matching supported UI-04A detail/UI-04C.2 edit
+  routes. The existing attention API continues covering other sections unchanged.
+- Due means next-action date on/before the workspace's day. Quiet activity uses
+  existing status/age/reference precedence. Currently snoozed, archived and trashed
+  records are excluded; no separate overdue/upcoming rules were invented. A stale
+  application may show a future action. Missing descriptions/dates have explicit text.
+- Company/job search, existing status choices and reason filters only subset the
+  authoritative cohort. Default priority remains the service ordering; company,
+  longest-quiet and recent sorts reuse existing presentation behavior. No task engine,
+  inline mutations, scheduling, notifications or new backend rules.
+- Allowlisted attention origin/reason metadata preserves normalized query state
+  through detail, editing and return links. Entering Pipeline clears queue-only
+  metadata and maps priority to its existing default sort. No supplied return URL,
+  global active workspace or new mutation authority is introduced.
+- Existing login, completed-MFA policy, ownership, non-disclosing 404, CSRF and
+  private/no-store behavior remain in force. GET/HEAD snapshots and browser domain
+  fingerprints prove no application/history/revision writes. Valid-CSRF mutation
+  attempts receive 405; missing-CSRF submissions remain rejected.
+
+Fresh disposable-fixture verification against frozen application/test code:
+
+- **20 new attention tests**; final focused native/core/ownership/revision selection:
+  **238 passed**. Date-boundary tests exercise UTC versus America/Los_Angeles while
+  the active display timezone is Asia/Tokyo; no browser/server geography inference.
+- Complete ordinary SQLite Django: **1,838 run; 1,822 passed; 16 PostgreSQL-only skips**.
+  Gateway Django: **123 run; 121 passed; 2 PostgreSQL-only skips**.
+- Identity-guarded socket-only PostgreSQL 17.11 harness: **231 run; 229 passed;
+  2 SQLite-only skips**. All 20 new attention tests, existing strict edit race and
+  relevant core/scoping tests executed. Separate SQLite migration/file-backed child
+  fixtures remain explicitly distinct from PostgreSQL cases. Application migration
+  drift passed; the owned cluster was stopped/removed. No Docker service was used.
+- JavaScript **268 passed**; template Chromium **273 passed** (33 new UI-05A checks,
+  all 240 previous checks retained). The drawer's last-link focus expectations were
+  precisely updated for the newly supported navigation item. Gateway/session/DOCX
+  Chromium **83 passed**. Light/dark, 320/390-pixel layouts, keyboard labels/focus,
+  escaping, query navigation, MFA, read-only state and measured actual 200% zoom passed.
+- Ruff and tracked/new-file whitespace checks passed. Earlier development selections
+  and screenshots remain distinct from the final frozen-source results. No failed or
+  intentionally interrupted run occurred in UI-05A. Evidence and checkpoint-only diff:
+  `/private/tmp/jth-ui05a/`.
+
+All original source outside the 15-file presentation/test/status scope, including
+backend attention, authentication, gateway, edit-concurrency code/tests, models,
+migrations and dependencies, remains byte-identical. The 26 security code/test hashes
+and every preceding status byte are preserved. Original database hash/mtime, protected
+branches, empty index and private backups verify unchanged. No real records, persistent
+evaluation environment, deployment, Git checkpoint or further milestone was created.
+
+Remaining limits: Applications-only native queue; existing API/legacy interface covers
+other sections. No new snooze/complete/reschedule controls or future-only queue. Existing
+privacy guard and draft-loss-on-hide/history behavior are unchanged. Safari, Firefox,
+manual screen readers, full legacy pytest, deployment and compositor/raster acceptance
+were not newly verified. SEC-HIST-01B remains **INCONCLUSIVE**, A1 effective, A2 **PENDING**,
+SEC-HIST-01C unstarted and AUTH-02.4B blocked.
+
+## UI-06B — Native system-section record overview — 2026-11-22
+
+UI-05A accepted by the owner; UI-06A review accepted. Implemented under explicit
+metadata-only authorization on `feature/django-templates-uiux`, HEAD
+`18d0115490c449c88da2320337fce3954655e1ed`; uncommitted. Before edits, the new durable
+post-UI-05A checkpoint preserved **596 source files / 67 changed paths / 602 payloads**.
+Independent SHA-256 readback, source inventory reconstruction and private 0700/0600
+permissions passed. The prior checkpoint and historical evidence remain unchanged.
+
+- Added GET/HEAD-only `web:browse`, `/app/w/<workspace_id>/browse/`, in the existing
+  shell. Sidebar, breadcrumb and owned-workspace switching support Browse. A separate
+  allowlisted presentation query preserves only section, archive and Personal opt-in.
+  Current Django labels cover all eight canonical sections. Unknown stored sections
+  are excluded, never remapped or repaired.
+- Reuses the scoped live Application queryset and `core.services.load_applications`.
+  A bounded projection passes only record ID, section, company, role, own archive state
+  and supported Application detail link. Company/role order is retained with stable
+  ID tie-breaking. Counts and displayed rows share the same visible cohort; no search,
+  pagination, silent truncation, new status rules or document/category workflows.
+- Personal rows are excluded before enrichment unless explicitly included; their
+  count remains withheld rather than zero. Own archive filtering is optional; Trash
+  stays excluded. Empty included-workspace, empty-section, archived-only and Personal
+  opt-in states are distinct. Category archive/Trash/removal and section mismatch do
+  not hide or reclassify live system records.
+- Only Applications links to UI-04A detail, retaining its existing Pipeline return.
+  Other sections have no unsupported detail/edit destinations. No arbitrary return
+  URL, Browse-origin edit extension, root-route or LOGIN_URL change.
+- Existing login/MFA, workspace ownership, CSRF, private/no-store, history concealment
+  and gateway lineage remain authoritative. No new authentication or access authority.
+  Storage URL/open methods and document serialization are forbidden by regression
+  sentinels; captured SQL confirms no document/extraction-table reads. GET/HEAD domain
+  snapshots and write-query checks preserve records, lifecycle and edit revisions.
+
+Fresh disposable-fixture verification:
+
+- **25 new Browse tests**; final focused native/edit/core/scoping selection **263 passed**.
+- Complete ordinary SQLite Django: **1,863 run; 1,847 passed; 16 PostgreSQL-only skips**.
+  Gateway Django: **123 run; 121 passed; 2 PostgreSQL-only skips**.
+- Socket-only, identity-guarded PostgreSQL 17.11 regression selection: **283 run;
+  281 passed; 2 SQLite-only skips**. Includes all Browse tests, native/core/category/
+  lifecycle/creation/derivation and strict edit races. Separate SQLite upgrade/file
+  fixtures remain explicitly distinguished. Application migration drift passed; the
+  disposable cluster was stopped/removed. This was not the complete PostgreSQL suite.
+- JavaScript **268 passed**; template Chromium **319 passed**: all 273 preceding named
+  checks plus 46 Browse checks. Gateway/session/DOCX Chromium **83 passed**. Actual
+  measured 200% zoom, 320/390-pixel layouts, themes, keyboard focus, accessibility names,
+  escaping, independent tabs, filters, ownership, MFA and read-only fingerprints passed.
+  Screenshot review corrected narrow breadcrumb overlap using existing shell styling.
+- Ruff and tracked/new-file whitespace checks passed. Initial gateway execution could
+  not bind its loopback test server in the sandbox; its complete permitted rerun passed.
+  One development test referenced a nonexistent lineage field; corrected to actual
+  model fields, then final regressions passed. No existing security assertion weakened.
+
+Evidence, exact commands, screenshots references and checkpoint-only diff:
+`/private/tmp/jth-ui06b/`. Only the twelve authorized presentation/test/status files
+changed. All earlier source outside that scope, all 26 security source/test hashes,
+prior status bytes, backend contracts/concurrency, models, migrations, dependencies,
+root routing and gateway production code remain unchanged. Original database hash,
+size/mtime, protected branches and empty index verify preserved. No private user data,
+persistent evaluation environment, Docker resource, deployment or Git commit used.
+
+Limits: no document metadata/delivery, categories, non-Application detail, search,
+custom sections, pagination or Browse-origin return navigation. Large workspaces have
+no performance/pagination guarantee. Safari, Firefox, manual screen readers, complete
+legacy pytest, complete PostgreSQL suite, PostgreSQL-only gateway races, external
+services/deployment and compositor/raster acceptance were not newly verified.
+SEC-HIST-01B remains **INCONCLUSIVE**, A1 effective, A2 **PENDING**, SEC-HIST-01C
+unstarted and AUTH-02.4B blocked. No further milestone or security acceptance implied.

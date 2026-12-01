@@ -5,9 +5,9 @@
 <h1>{% if enrollment %}Set up your authenticator{% elif unavailable %}Verification is unavailable{% else %}Find your next step{% endif %}</h1>
 {% if enrollment %}
 <p class="lead">Your account requires authenticator setup before you can open applications.</p>
-<p class="feedback notice">Setup currently takes place in the existing Django sign-in interface. Opening this guidance page has not started enrollment.</p>
-<a class="primary" href="{{ auth_links.existing }}">Open existing setup interface <span aria-hidden="true">→</span></a>
-<p class="fineprint">Complete setup and save the recovery codes delivered there. Then return to <a href="{{ auth_links.continue_url }}">check sign-in state</a>.</p>
+<p class="feedback notice">Setup takes place in a temporary Django disclosure page. Opening this guidance page has not started enrollment.</p>
+<a class="primary" href="{{ auth_links.disclosure }}">Open authenticator setup <span aria-hidden="true">→</span></a>
+<p class="fineprint">Complete setup and save the recovery codes delivered once there. Leaving or switching apps closes their display. A fresh setup page can confirm an authenticator you already configured without restarting setup. Then <a href="{{ auth_links.continue_url }}">check sign-in state</a>.</p>
 {% else %}
 <p class="lead">Use the sign-in options already available for your account.</p>
 {% if unavailable %}<p class="feedback notice">This verification method is not available for the current sign-in. Check the available methods or your account administrator's guidance. Changing methods does not bypass an account-wide verification lockout.</p>{% endif %}

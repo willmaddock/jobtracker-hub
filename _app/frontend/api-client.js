@@ -30,8 +30,12 @@
         throw new ApiError("invalid_request", "Expected a same-origin API path.");
       }
     }
-    async function request(path, { method = "GET", body, captured = context.capture(), signal, withStatus = false } = {}) {
+    async function request(path, { method = "GET", body, captured = context.capture(), signal, withStatus = false, withEnrollmentDisclosure = false } = {}) {
       pathCheck(path); check(captured);
+      if (withEnrollmentDisclosure && (path !== "/api/auth/mfa/enroll/begin" || method !== "POST" || withStatus
+          || root.JTH_GATEWAY || root.JTH_GATEWAY_LOGIN || root.jthGatewaySession)) {
+        throw new ApiError("invalid_request", "Enrollment disclosure is an ordinary-only begin response.");
+      }
       const unsafe = !["GET", "HEAD", "OPTIONS"].includes(method);
       if (unsafe && !csrf) throw new ApiError("csrf_required", "Refresh authentication before trying again.");
       if (signal && signal.aborted) throw new ApiError("aborted", "Request canceled.", 0, null, captured);
@@ -44,7 +48,7 @@
       if (unsafe) headers["X-CSRFToken"] = csrf;
       if (payload !== undefined) headers["Content-Type"] = "application/json";
       try {
-        const response = await fetchImpl(path, { method, headers, body: payload, credentials: "same-origin", cache: "no-store", signal: controller.signal });
+        const response = await fetchImpl(path, { method, headers, body: payload, credentials: "same-origin", cache: "no-store", signal: controller.signal, ...(withEnrollmentDisclosure ? {redirect:"manual"} : {}) });
         const read = async raw => {
           const text = await raw.text();
           check(captured);
@@ -53,6 +57,15 @@
         // Decode before a gateway authentication transition can adopt its context.
         const guard = root.jthGatewaySession;
         const data = guard ? await guard.consume(response, read) : await read(response);
+        if (withEnrollmentDisclosure) {
+          const binding = response.headers?.get("X-JTH-Enrollment-Disclosure");
+          const expected = root.location && new URL(path, root.location.origin).href;
+          if (!expected || response.status !== 200 || response.redirected || response.url !== expected
+              || typeof binding !== "string" || !/^ed1\.[0-9a-f]{64}$/.test(binding)) {
+            throw new ApiError("unexpected_response", "Enrollment disclosure could not be verified.", response.status);
+          }
+          return {data, enrollmentDisclosure:binding};
+        }
         return withStatus ? {status:response.status,data} : data;
       } catch (e) {
         check(captured);

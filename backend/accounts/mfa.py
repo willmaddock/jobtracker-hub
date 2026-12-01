@@ -6,10 +6,12 @@ Time is injectable (``now`` is epoch seconds) so tests are deterministic.
 """
 from __future__ import annotations
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, models, transaction
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
+import json
 
 from . import totp
 from .models import MfaDevice, MfaRecoveryCode
@@ -47,31 +49,80 @@ def is_enrolled(user) -> bool:
     return MfaDevice.objects.filter(user=user, confirmed_at__isnull=False).exists()
 
 
-@transaction.atomic
-def begin_enrollment(user) -> tuple[str, str]:
-    """Start (or restart an unconfirmed) enrolment; returns (secret, otpauth URI).
+def _disclosure_binding(device, session_identity):
+    if not isinstance(session_identity, str) or not session_identity:
+        raise ValueError("Enrollment disclosure requires an existing server session.")
+    canonical = json.dumps([1, device.user_id, device.pk, session_identity, device.secret_encrypted],
+                           separators=(",", ":"))
+    return "ed1." + salted_hmac("jobtracker.enrollment-disclosure.v1", canonical,
+                                algorithm="sha256").hexdigest()
 
-    The secret is returned to the caller once, to render a QR code, and is otherwise
-    only ever stored encrypted. A confirmed enrolment can only be replaced after an
-    operator reset, never silently overwritten here.
-    """
+
+def _serialize_sqlite_enrollment(user):
+    # SQLite has no SELECT FOR UPDATE. Acquire its write reservation before
+    # reading, including when the device does not yet exist. No logical change.
+    if connection.vendor == "sqlite":
+        MfaDevice.objects.filter(user=user).update(failed_attempts=models.F("failed_attempts"))
+
+
+@transaction.atomic
+def _begin_enrollment(user, session_identity=None):
+    _serialize_sqlite_enrollment(user)
     device = MfaDevice.objects.select_for_update().filter(user=user).first()
-    if device is not None and device.confirmed_at is not None:
-        raise AlreadyEnrolled()
-    secret = totp.generate_secret()
+    secret = None
     if device is None:
-        device = MfaDevice(user=user)
-    device.secret_encrypted = _fernet().encrypt(secret.encode("ascii")).decode("ascii")
+        secret = totp.generate_secret()
+        encrypted = _fernet().encrypt(secret.encode("ascii")).decode("ascii")
+        # The existing unique user constraint arbitrates two first-time starts.
+        # get_or_create owns the insert savepoint; always recheck under the row lock.
+        device, created = MfaDevice.objects.get_or_create(user=user, defaults={"secret_encrypted": encrypted})
+        device = MfaDevice.objects.select_for_update().get(pk=device.pk)
+        if not created:
+            secret = None
+    if device.confirmed_at is not None:
+        raise AlreadyEnrolled()
+    if secret is None:
+        secret = totp.generate_secret()
+        device.secret_encrypted = _fernet().encrypt(secret.encode("ascii")).decode("ascii")
     device.last_used_step = None
     device.failed_attempts = 0
     device.locked_at = None
-    device.save()
-    return secret, totp.provisioning_uri(secret, user.get_username(), settings.MFA_ISSUER)
+    device.save(update_fields=["secret_encrypted", "last_used_step", "failed_attempts", "locked_at"])
+    # Capture from the very value persisted with this seed, never a later lookup.
+    binding = _disclosure_binding(device, session_identity) if session_identity is not None else None
+    return secret, totp.provisioning_uri(secret, user.get_username(), settings.MFA_ISSUER), binding
+
+
+def begin_enrollment(user) -> tuple[str, str]:
+    """Existing shared interface; replacing an unconfirmed seed remains explicit."""
+    return _begin_enrollment(user)[:2]
+
+
+def begin_enrollment_disclosure(user, session_identity):
+    """Ordinary presentation only; the returned binding is not an auth factor."""
+    if not isinstance(session_identity, str) or not session_identity:
+        raise ValueError("Enrollment disclosure requires an existing server session.")
+    return _begin_enrollment(user, session_identity)
+
+
+def current_enrollment_disclosure(user, session_identity):
+    """Pure current-device observation. Caller must also validate actor/auth phase."""
+    if not isinstance(session_identity, str) or not session_identity:
+        return None
+    device = MfaDevice.objects.filter(user=user, confirmed_at__isnull=True, locked_at__isnull=True).first()
+    if device is None:
+        return None
+    try:
+        _secret_of(device)  # Reject corrupted/unknown encrypted state; never return it.
+    except (InvalidToken, ValueError, TypeError):
+        return None
+    return _disclosure_binding(device, session_identity)
 
 
 def confirm_enrollment(user, code: str, *, now: float | None = None) -> list[str]:
     """Verify the first code from the user's app; returns the recovery codes (shown once)."""
     with transaction.atomic():
+        _serialize_sqlite_enrollment(user)
         device = MfaDevice.objects.select_for_update().filter(user=user).first()
         if device is None:
             raise NotEnrolled()

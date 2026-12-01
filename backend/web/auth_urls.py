@@ -4,6 +4,7 @@ from . import auth_views
 
 app_name = 'auth'
 urlpatterns = [
+    path('disclosure/', auth_views.disclosure, name='disclosure'),
     path('sign-in/', auth_views.sign_in, name='sign-in'),
     path('email/', auth_views.email_sign_in, name='email-sign-in'),
     path('continue/', auth_views.continue_auth, name='continue'),
